@@ -1,0 +1,11 @@
+html, body { margin: 0; height: 100%; background: #05030a; overflow: hidden; }
+#wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+#game {
+  width: 100vw;
+  height: 100vh;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  cursor: default;
+  box-shadow: 0 0 80px rgba(0, 0, 0, 0.8);
+}
+#fatal { position: fixed; left: 8px; top: 8px; right: 8px; color: #ffb070; font: 12px monospace; white-space: pre-wrap; background: rgba(0,0,0,.8); padding: 8px; z-index: 9; }

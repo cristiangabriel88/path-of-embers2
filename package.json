@@ -1,0 +1,1 @@
+{ "name": "the-last-flame", "version": "1.0.0", "type": "module", "private": true, "scripts": { "start": "python serve.py 8080", "test": "node test/sim.mjs" } }
