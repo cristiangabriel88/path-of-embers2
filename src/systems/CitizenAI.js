@@ -383,7 +383,7 @@ function step(g, c, dt) {
     }
   }
   // keep inside the world
-  const lim = CFG.world.halfWidth - 20;
+  const lim = CFG.world.halfWidth - 200;
   if (c.x > lim) c.x = lim; else if (c.x < -lim) c.x = -lim;
 }
 

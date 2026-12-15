@@ -5,6 +5,9 @@ import { Menu } from './core/Menu.js';
 import { SaveSystem } from './core/SaveSystem.js';
 import { AudioSystem } from './systems/AudioSystem.js';
 import { Renderer } from './rendering/Renderer.js';
+import { World } from './world/WorldGenerator.js';
+import { DayNightCycle } from './systems/DayNightCycle.js';
+import { keyframeAt } from './rendering/forest/Atmosphere.js';
 
 const canvas = document.getElementById('game');
 const fatal = (e) => { const f = document.getElementById('fatal'); f.hidden = false; f.textContent = 'The Last Flame crashed:\n' + (e && e.stack || e); console.error(e); };
@@ -20,7 +23,28 @@ try {
   const renderer = new Renderer(canvas);
   const menu = new Menu();
   game.startDemo();
-  menu.open('title');
+
+  // ---- loading: build the title/new-game world and the saved world completely before the menu appears,
+  // so pressing NEW GAME or CONTINUE starts instantly instead of stuttering while the forest is built
+  const kfsFor = (phase, u) => { const k = keyframeAt(phase, u); return [...new Set([k.kA, k.kB, [1, 2, 3, 4, 5, 0][k.kB]])]; };
+  const views = () => {
+    const v = [{ world: game.world, x: 0, kfs: [...new Set([...kfsFor('dusk', 0.45), ...kfsFor('dawn', 0.35)])] }];
+    const save = SaveSystem.load();
+    if (save && save.seed !== game.world.seed) {
+      try {
+        const t = new DayNightCycle(CFG.time); t.restore(save.time);
+        const st = t.state();
+        v.push({ world: new World(save.seed), x: (save.fox && save.fox.x) || 0, kfs: kfsFor(st.phase, st.u) });
+      } catch (e) { console.warn('save preload skipped', e); }
+    }
+    return v;
+  };
+  let loading = null;
+  const startLoading = () => {
+    const v = views();
+    loading = { job: renderer.preload(v), done: 0, total: renderer.preloadSteps(v), then: () => { if (game.mode === 'title') menu.open('title'); } };
+  };
+  startLoading();
   window.__game = game; window.__renderer = renderer; window.__menu = menu; // handy for debugging
 
   const ctxFor = () => ({
@@ -35,7 +59,7 @@ try {
     if (a === 'continue') { if (game.loadGame()) startPlaying(); }
     else if (a === 'new' || a === 'restart') { game.newGame(); startPlaying(); }
     else if (a === 'resume') { game.mode = 'playing'; menu.close(); }
-    else if (a === 'title') { game.save(); game.startDemo(); menu.open('title'); }
+    else if (a === 'title') { game.save(); game.startDemo(); menu.close(); startLoading(); }
   };
 
   // debug helpers: ?play&phase=night&tier=3&fast=1
@@ -47,10 +71,25 @@ try {
     if (q.get('x')) { game.fox.x = +q.get('x'); game.camera.snap(game.fox.x); }
   }
 
-  let last = performance.now();
+  let last = performance.now(), sdt = 1 / 60;
   function frame(now) {
-    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
+    const raw = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
+    // frame timestamps jitter by a millisecond or two; easing the step keeps motion visibly even
+    sdt += (raw - sdt) * (Math.abs(raw - sdt) > 0.02 ? 1 : 0.2);
+    const dt = sdt;
+    if (loading) {
+      try {
+        const t0 = performance.now();
+        let fin = false;
+        while (performance.now() - t0 < 14) { if (loading.job.next().done) { fin = true; break; } loading.done++; }
+        renderer.renderLoading(fin ? 1 : loading.done / loading.total, raw);
+        if (fin) { const then = loading.then; loading = null; then(); }
+      } catch (e) { fatal(e); return; }
+      input.endFrame();
+      requestAnimationFrame(frame);
+      return;
+    }
     try {
       if (game.mode === 'playing') {
         if (menu.screen === 'settings') act(menu.handle(input, ctxFor()));

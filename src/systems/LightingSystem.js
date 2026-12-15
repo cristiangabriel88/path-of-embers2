@@ -6,7 +6,7 @@ import { CFG } from '../config.js';
  */
 export class LightingSystem {
   constructor() {
-    this.w = CFG.view.w >> 1; this.h = CFG.view.h >> 1;
+    this.w = (CFG.view.w + 3) >> 1; this.h = CFG.view.h >> 1;     // two spare columns for sub-pixel scrolling
     this.c = document.createElement('canvas'); this.c.width = this.w; this.c.height = this.h;
     this.g = this.c.getContext('2d');
   }
@@ -32,7 +32,7 @@ export class LightingSystem {
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.c, 0, 0, CFG.view.w, CFG.view.h);
+    ctx.drawImage(this.c, 0, 0, this.w * 2, CFG.view.h);
     ctx.restore();
     ctx.imageSmoothingEnabled = false;
   }

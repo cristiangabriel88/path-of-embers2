@@ -3,7 +3,14 @@ import { Shadow } from '../entities/Shadow.js';
 
 const E = CFG.enemies;
 
-/** Plans each night's attack (sides, counts, strength) and spawns the shadows in a staggered stream. */
+const WISP_SPEED = 420;
+const GY = CFG.view.groundY;
+
+/**
+ * Plans each night's attack (sides, counts, strength) and releases the shadows in a staggered stream.
+ * They pour out of the cave at the end of the world as fast, formless wisps and take shape at the
+ * usual distance from the settlement, so the long road from the cave never changes the night's timing.
+ */
 export class WaveManager {
   constructor(g) {
     this.g = g;
@@ -56,28 +63,44 @@ export class WaveManager {
     const g = this.g;
     let outer = 120;
     for (const w of g.walls) if (w.side === side && w.standing) outer = Math.max(outer, Math.abs(w.x));
-    return Math.min(CFG.world.halfWidth - 30, Math.max(E.spawnMin, outer + E.spawnBeyond));
+    return Math.min(CFG.world.halfWidth - CFG.world.caveMouth, Math.max(E.spawnMin, outer + E.spawnBeyond));
   }
 
   update(dt) {
     const g = this.g;
+    if (!g.wisps) g.wisps = [];
+    this.updateWisps(dt);
     if (g.time.phase !== 'night' || !this.queue.length) return;
     this.t += dt;
     while (this.queue.length && this.queue[0].at <= this.t) {
       const q = this.queue.shift();
-      const p = this.plan;
-      const sh = new Shadow(q.side * this.spawnDistance(q.side), { hp: p.hp, speed: p.speed, wallDmg: p.wallDmg, big: q.big });
-      sh.id = g.nextId();
-      g.shadows.push(sh);
-      if (g.audio) g.audio.sfx('spawn');
+      g.wisps.push({ x: q.side * (CFG.world.halfWidth - CFG.world.caveMouth), side: q.side, dir: -q.side, big: q.big, ph: Math.random() * 6.28 });
     }
+  }
+
+  updateWisps(dt) {
+    const g = this.g, p = this.plan;
+    for (const w of g.wisps) {
+      w.x += w.dir * WISP_SPEED * dt;
+      if (Math.random() < dt * 30 && g.fx) g.fx.smoke(w.x - w.dir * 8, GY - 12 - Math.random() * 10, { color: 'rgba(12,8,22,0.7)', life: 0.9, size1: 5, rise: 6 });
+      if (Math.abs(w.x) <= this.spawnDistance(w.side)) {
+        w.done = true;
+        const sh = new Shadow(w.side * this.spawnDistance(w.side), { hp: p ? p.hp : E.hp, speed: p ? p.speed : E.speed, wallDmg: p ? p.wallDmg : E.wallDmg, big: w.big });
+        sh.id = g.nextId();
+        g.shadows.push(sh);
+        if (g.audio) g.audio.sfx('spawn');
+      }
+    }
+    if (g.wisps.some((w) => w.done)) g.wisps = g.wisps.filter((w) => !w.done);
   }
 
   onDawn() {
     this.queue = [];
+    this.g.wisps = [];
     for (const s of this.g.shadows) s.dissolve(this.g);
   }
 
-  serialize() { return { plan: this.plan, queue: this.queue, t: this.t, bias: this.sideBias }; }
+  /** Wisps still on their way are saved as queued shadows (they leave the cave again on load). */
+  serialize() { return { plan: this.plan, queue: [...(this.g.wisps || []).map((w) => ({ side: w.side, at: this.t, big: w.big })), ...this.queue], t: this.t, bias: this.sideBias }; }
   restore(d) { if (!d) return; this.plan = d.plan; this.queue = d.queue || []; this.t = d.t || 0; this.sideBias = d.bias ?? this.sideBias; }
 }

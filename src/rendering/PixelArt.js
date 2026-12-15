@@ -214,98 +214,193 @@ export function buildFox() {
 }
 
 // ------------------------------------------------------------------ HUMANS (citizens / hollows)
-const CLOTH = [['#6a5a9a', '#4a3e72', '#9a86c8'], ['#9a6a3a', '#6e4826', '#c8905a'], ['#4f8a62', '#35603f', '#7ab88a'], ['#a04848', '#6e2e2e', '#d07a70']];
-const HOLLOW = ['#51535e', '#3a3c46', '#6a6c78'];
+// ------------------------------------------------------------------ HUMANS
+// Skeletal figures: hips, knees, ankles, shoulders, elbows and hands are posed with joint angles and the
+// figure is painted limb by limb (far side darker), then outlined. A pose's lowest ankle is planted on
+// the ground, so the walk's bob and the stance foot come out of the leg angles naturally.
+// Frame: 24 x 30, facing right, soles on row 29, body centre x = 12. About 26 px tall.
+export const HUMAN = { w: 24, h: 30, ax: 12, head: 6, chest: 13 };
+const SKIN = [['#e8b98f', '#c48f68'], ['#c98e62', '#9e6a44'], ['#8d5a3b', '#6a4029'], ['#f0c9a4', '#cfa07a']];
+const HAIR = ['#3a2618', '#6a4426', '#1c1612', '#a87a4a', '#b8b0a2', '#7a3a22'];
+// tunic [base, dark, light], trousers, boots
+const OUTFIT = [
+  [['#6a5a9a', '#4a3e72', '#9a86c8'], '#3e3a4a', '#2a1d16'], [['#9a6a3a', '#6e4826', '#c8905a'], '#4a4036', '#2a1d16'],
+  [['#4f8a62', '#35603f', '#7ab88a'], '#4a3a2c', '#241a12'], [['#a04848', '#6e2e2e', '#d07a70'], '#3a3434', '#2a1d16'],
+  [['#5a7a96', '#3e566e', '#88a8c4'], '#4c4232', '#241a12'], [['#8a7a4a', '#625632', '#b8a670'], '#3c3a40', '#2a1d16'],
+  [['#7a4a6e', '#56324c', '#a8709a'], '#40382e', '#241a12'], [['#b08a5a', '#86643c', '#d8b484'], '#46403a', '#2a1d16'],
+];
+const HOLLOW_LOOK = { skin: ['#8a8c96', '#6a6c78'], hair: '#3c3e48', tunic: ['#51535e', '#3a3c46', '#6a6c78'], legs: '#2e3038', boots: '#1e1f26' };
 
-export function drawHuman(g, p, pal, hollow) {
-  const sw = p.sw || 0, bob = p.bob || 0, hunch = p.hunch || 0;
-  const cloth = pal[0], clothDk = pal[1], clothHi = pal[2];
-  const skin = hollow ? '#8a8c96' : '#e2b48a', skinDk = hollow ? '#6a6c78' : '#b88a62';
-  // quiver + slung bow behind (citizens)
-  if (!hollow) {
-    px(g, '#5a3d24', 5 + hunch, 10 + bob, 2, 8); px(g, '#c8b080', 5 + hunch, 9 + bob, 1, 1); px(g, '#c8b080', 6 + hunch, 8 + bob, 1, 2);
-    line(g, '#7a5832', 4 + hunch, 9 + bob, 11 + hunch, 20 + bob);
-  }
-  // legs
-  const legC = hollow ? '#2e3038' : '#3a2e28';
-  px(g, legC, 7 + sw, 19, 2, 8 - Math.max(0, p.lift || 0)); px(g, '#241a14', 7 + sw, 26, 3, 2);
-  px(g, legC, 10 - sw, 19, 2, 8); px(g, '#241a14', 10 - sw, 26, 3, 2);
-  // torso
-  const tx = 6 + hunch * 0.5;
-  px(g, clothDk, tx, 11 + bob, 7, 9); px(g, cloth, tx + 1, 11 + bob, 6, 8); px(g, clothHi, tx + 5, 12 + bob, 1, 5);
-  px(g, hollow ? '#2a2c34' : '#4a3626', tx, 17 + bob, 7, 1);  // belt
-  px(g, clothDk, tx, 19 + bob, 7, 2); // tunic hem
-  // head
-  const hx = 9 + hunch, hy = 7 + bob + (hollow ? 1 : 0);
-  disc(g, clothDk, hx - 0.5, hy, 3.7);           // hood
-  disc(g, skin, hx + 1, hy + 0.5, 2.6);
-  px(g, skinDk, hx - 1, hy + 2, 3, 1);
-  if (hollow) { px(g, '#16161c', hx + 1, hy, 1, 2); px(g, '#16161c', hx + 3, hy, 1, 1); }
-  else { px(g, '#2a1a14', hx + 2, hy, 1, 1); px(g, '#fff6e0', hx + 2, hy - 0.5, 0, 0); }
-  // arms by pose
-  const ax = tx + 4 + hunch * 0.3, ay = 12 + bob;
-  const armC = clothDk, hand = skin;
-  switch (p.arm) {
-    case 'aim': {
-      line(g, armC, ax, ay + 1, ax + 6, ay + 1, 2); px(g, hand, ax + 6, ay + 1, 2, 2);
-      // bow
-      for (let i = 0; i < 12; i++) { const yy = ay - 5 + i, xx = ax + 9 + Math.round(Math.sin((i / 11) * Math.PI) * 2); px(g, '#7a5832', xx, yy); }
-      line(g, '#e8dcc0', ax + 9, ay - 5, ax + 9 - (p.draw || 0), ay + 1); line(g, '#e8dcc0', ax + 9 - (p.draw || 0), ay + 1, ax + 9, ay + 6);
-      if (p.draw !== 0) { line(g, '#b0905a', ax + 3, ay + 1, ax + 9 - (p.draw || 0), ay + 1); px(g, '#ffd070', ax + 11, ay + 1); }
-      break;
-    }
-    case 'hammer': {
-      const a = p.swing || 0;
-      const hxs = [ax + 2, ax + 4, ax + 4][a], hys = [ay - 6, ay - 3, ay + 4][a];
-      line(g, armC, ax, ay + 1, hxs, hys, 2); px(g, hand, hxs, hys, 2, 2);
-      // tool: mallet head
-      px(g, '#6a4a2a', hxs - 1, hys - 3, 1, 4); px(g, '#8a8a92', hxs - 2, hys - 4, 4, 2);
-      break;
-    }
-    case 'carry': { line(g, armC, ax, ay + 1, ax + 3, ay + 6, 2); px(g, hand, ax + 3, ay + 6, 2, 2); break; }
-    case 'reach': { line(g, armC, ax, ay + 1, ax + 5, ay - 2, 2); px(g, hand, ax + 5, ay - 3, 2, 2); break; }
-    case 'slump': { px(g, armC, ax - 1, ay + 1, 2, 9); px(g, hand, ax - 1, ay + 10, 2, 2); px(g, armC, tx - 1, ay + 2, 2, 8); break; }
-    default: { px(g, armC, ax - 1, ay + 1, 2, 8); px(g, hand, ax - 1, ay + 9, 2, 2); }
-  }
+const dir = (a) => [Math.sin(a), Math.cos(a)];   // angle 0 = straight down, +pi/2 = forward
+function seg(g, col, x0, y0, x1, y1, w) {
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
+  g.fillStyle = col;
+  for (let i = 0; i <= n; i++) { const t = i / n; g.fillRect(Math.round(x0 + (x1 - x0) * t - (w - 1) / 2), Math.round(y0 + (y1 - y0) * t - (w - 1) / 2), w, w); }
+}
+function outline(c, col) {
+  const g = cx(c), w = c.width, h = c.height, img = g.getImageData(0, 0, w, h), d = img.data;
+  const solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && d[(y * w + x) * 4 + 3] > 40;
+  const add = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!solid(x, y) && (solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1))) add.push(x, y);
+  g.fillStyle = col;
+  for (let i = 0; i < add.length; i += 2) g.fillRect(add[i], add[i + 1], 1, 1);
 }
 
-function humanPose(kind, f, n) {
-  const ph = (f / n) * Math.PI * 2;
+/**
+ * p: { legs:[[thigh, knee],[thigh, knee]] (near, far), arms:[[upper, elbow],[upper, elbow]] (near, far),
+ *      lean, headTilt, crouch, tool, draw, slack }
+ */
+export function drawHuman(g, p, look, hollow) {
+  const L1 = 5.5, L2 = 5.5, U1 = 3.8, U2 = 3.6, TORSO = 7.5;
+  const hip0 = [12 - (p.lean || 0) * 2, 17];
+  // leg chains and grounding
+  const leg = (th, kn) => { const [ax, ay] = dir(th), k = [hip0[0] + ax * L1, hip0[1] + ay * L1]; const [bx, by] = dir(th - kn); return [k, [k[0] + bx * L2, k[1] + by * L2]]; };
+  const legs = p.legs.map(([t, k]) => leg(t, k));
+  const drop = 28 - Math.max(legs[0][1][1], legs[1][1][1]);
+  const sh = (pt) => [pt[0], pt[1] + drop];
+  const hip = sh(hip0);
+  const lean = p.lean || 0, [lx, ly] = dir(Math.PI - lean);
+  const neck = [hip[0] + lx * TORSO, hip[1] + ly * TORSO];
+  const shoulder = [neck[0] - 0.5, neck[1] + 1];
+  const skin = look.skin, tun = look.tunic;
+  const dk = (c) => c; // far limbs use the palette's dark tones below
+  const drawLeg = (i, far) => {
+    const [k, a] = legs[i].map(sh);
+    const col = far ? shade(look.legs, -0.28) : look.legs, boot = far ? shade(look.boots, -0.2) : look.boots;
+    seg(g, col, hip[0], hip[1], k[0], k[1], 2);
+    seg(g, col, k[0], k[1], a[0], a[1], 2);
+    // boot: ankle down to the sole, toe forward
+    const ax = Math.round(a[0]), ay = Math.round(a[1]);
+    g.fillStyle = boot; g.fillRect(ax - 1, ay - 1, 2, 2); g.fillRect(ax - 1, ay + 1 - 0, 4, 1);
+  };
+  const arm = (i) => {
+    const [ua, eb] = p.arms[i], [ax, ay] = dir(ua), e = [shoulder[0] + ax * U1, shoulder[1] + ay * U1];
+    const [bx, by] = dir(ua + eb); return [e, [e[0] + bx * U2, e[1] + by * U2]];
+  };
+  const drawArm = (i, far) => {
+    const [e, h] = arm(i);
+    // sleeves a shade darker than the tunic so the arm reads in front of the body
+    const sl = far ? shade(tun[1], -0.3) : tun[1];
+    seg(g, sl, shoulder[0], shoulder[1], e[0], e[1], 2);
+    seg(g, sl, e[0], e[1], h[0], h[1], 2);
+    if (!far) { g.fillStyle = shade(tun[0], 0.05); g.fillRect(Math.round(shoulder[0]), Math.round(shoulder[1]) - 1, 2, 1); }
+    g.fillStyle = far ? skin[1] : skin[0]; g.fillRect(Math.round(h[0]) - 0.5 | 0, Math.round(h[1]) | 0, 2, 2);
+    return h;
+  };
+  // ---- back: slung bow and quiver
+  if (!hollow && p.tool !== 'bow') {
+    seg(g, '#7a5832', neck[0] - 3, neck[1] + 1, neck[0] + 2, hip[1] + 1, 1);
+    g.fillStyle = '#5a3d24'; g.fillRect(Math.round(neck[0] - 4), Math.round(neck[1] + 1), 2, 6);
+    g.fillStyle = '#d8c090'; g.fillRect(Math.round(neck[0] - 4), Math.round(neck[1]), 1, 1); g.fillRect(Math.round(neck[0] - 3), Math.round(neck[1] - 1), 1, 2);
+  }
+  // ---- far limbs
+  drawLeg(1, true);
+  const farHand = drawArm(1, true);
+  // ---- torso: shoulders taper to the waist, tunic flares over the hips
+  const top = Math.round(neck[1]), bot = Math.round(hip[1] + 3);
+  for (let y = top; y <= bot; y++) {
+    const t = (y - neck[1]) / (hip[1] - neck[1]);
+    const cx0 = neck[0] + (hip[0] - neck[0]) * Math.min(1, t);
+    const hw = t < 0.15 ? 1.8 : t < 0.75 ? 2.3 - (t - 0.15) * 0.6 : t <= 1 ? 2 : 2 + (t - 1) * 2.6;
+    const x0 = Math.round(cx0 - hw), x1 = Math.round(cx0 + hw);
+    g.fillStyle = tun[0]; g.fillRect(x0, y, x1 - x0 + 1, 1);
+    g.fillStyle = tun[1]; g.fillRect(x0, y, 1, 1);
+    if (t > 0.1 && t < 0.95) { g.fillStyle = tun[2]; g.fillRect(x1, y, 1, 1); }
+  }
+  const beltY = Math.round(hip[1] - 1);
+  g.fillStyle = hollow ? '#2a2c34' : '#4a3020';
+  const bc = Math.round(hip[0] + (neck[0] - hip[0]) * 0.1);
+  g.fillRect(bc - 2, beltY, 5, 1);
+  if (!hollow) { g.fillStyle = '#c8a060'; g.fillRect(bc + 1, beltY, 1, 1); }
+  // ---- head
+  const tilt = p.headTilt || 0;
+  const hc = [neck[0] + 1 + tilt, neck[1] - 3 + Math.abs(tilt) * 0.5];
+  const hx = Math.round(hc[0]), hy = Math.round(hc[1]);
+  g.fillStyle = skin[1]; g.fillRect(Math.round(neck[0]), Math.round(neck[1]) - 1, 2, 1); // neck
+  const hair = look.hair, style = look.style;
+  // round head: hair cap over the crown and back, face toward the front, one eye, a small nose
+  if (style === 2) disc(g, tun[1], hx - 0.3, hy - 0.2, 2.8);                 // hood
+  else disc(g, hair, hx - 0.4, hy - 0.5, 2.4);
+  g.fillStyle = skin[0];                                                     // rounded face, no pointy tip
+  g.fillRect(hx - 1, hy - 1, 3, 1); g.fillRect(hx - 1, hy, 4, 2); g.fillRect(hx - 1, hy + 2, 3, 1);
+  g.fillStyle = skin[1]; g.fillRect(hx - 1, hy + 2, 3, 1);                   // jaw / chin shadow
+  if (style !== 2) { g.fillStyle = hair; g.fillRect(hx - 1, hy - 2, 3, 1); g.fillRect(hx - 2, hy - 1, 1, 2); }
+  else { g.fillStyle = shade(tun[1], -0.2); g.fillRect(hx - 2, hy - 1, 1, 3); }
+  if (style === 1) { g.fillStyle = hair; g.fillRect(hx - 3, hy, 2, 4); }    // long hair
+  if (style === 3) disc(g, hair, hx - 2.6, hy - 1.8, 1.1);                  // bun
+  if (style === 4) { g.fillStyle = hair; g.fillRect(hx, hy + 2, 3, 1); g.fillRect(hx + 1, hy + 3, 1, 1); } // beard
+  if (hollow) { g.fillStyle = '#121216'; g.fillRect(hx + 1, hy, 1, 1); g.fillRect(hx, hy + 1, 2, 1); }
+  else { g.fillStyle = '#20140e'; g.fillRect(hx + 1, hy, 1, 1); }
+  // ---- near limbs on top
+  drawLeg(0, false);
+  const hand = drawArm(0, false);
+  // ---- tools
+  if (p.tool === 'hammer') {
+    const [ua, eb] = p.arms[0], [fx, fy] = dir(ua + eb), [nx, ny] = [fy, -fx];
+    const tip = [hand[0] + fx * 3, hand[1] + fy * 3];
+    seg(g, '#6a4a2a', hand[0], hand[1], tip[0], tip[1], 1);
+    seg(g, '#8a8a92', tip[0] - nx * 2, tip[1] - ny * 2, tip[0] + nx * 1.5, tip[1] + ny * 1.5, 2);
+  } else if (p.tool === 'bow') {
+    const bx = Math.round(hand[0]) + 1, by = Math.round(hand[1]);
+    for (let i = 0; i <= 10; i++) { const yy = by - 5 + i, xx = bx + Math.round(Math.sin((i / 10) * Math.PI) * 2); g.fillStyle = '#7a5832'; g.fillRect(xx, yy, 1, 1); }
+    const sx = Math.round(farHand[0]);
+    seg(g, '#e8dcc0', bx, by - 5, sx, by, 1); seg(g, '#e8dcc0', sx, by, bx, by + 5, 1);
+    if (p.draw) { seg(g, '#b0905a', sx, by, bx + 3, by, 1); g.fillStyle = '#ffd070'; g.fillRect(bx + 3, by, 1, 1); }
+  }
+}
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16), f = (v) => Math.max(0, Math.min(255, Math.round(v * (1 + k))));
+  return '#' + [f(n >> 16), f((n >> 8) & 255), f(n & 255)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+/** Joint angles for each animation frame. */
+function humanPose(kind, f, n, hollow) {
+  const ph = (f / n) * Math.PI * 2, s = Math.sin, c = Math.cos;
+  const gait = (amp, fwd, kneeLift, kneeBase, armAmp, elbow, lean) => ({
+    legs: [[fwd + amp * s(ph), kneeBase + kneeLift * Math.max(0, c(ph))], [fwd + amp * s(ph + Math.PI), kneeBase + kneeLift * Math.max(0, c(ph + Math.PI))]],
+    arms: [[-armAmp * s(ph) + lean * 0.5, elbow], [armAmp * s(ph) + lean * 0.5, elbow]], lean,
+  });
+  if (hollow) {
+    if (kind === 'walk') return { ...gait(0.26, 0.04, 0.55, 0.12, 0.12, 0.15, 0.32), headTilt: 1 };
+    return { legs: [[0.06, 0.18], [-0.08, 0.14]], arms: [[0.18 + 0.05 * s(ph), 0.1], [0.1, 0.1]], lean: 0.3 + 0.03 * s(ph), headTilt: 1 };
+  }
   switch (kind) {
-    case 'idle': return { bob: f % 2 ? -0.5 : 0, arm: 'down' };
-    case 'walk': return { sw: Math.round(Math.sin(ph) * 2), bob: -Math.abs(Math.sin(ph)) * 0.8, arm: 'down' };
-    case 'run': return { sw: Math.round(Math.sin(ph) * 3), bob: -Math.abs(Math.sin(ph)) * 1.4, arm: 'carry', hunch: 1 };
-    case 'build': return { arm: 'hammer', swing: f, bob: f === 2 ? 1 : 0, hunch: f === 2 ? 1 : 0 };
-    case 'aim': return { arm: 'aim', draw: f === 0 ? 0 : 2 };
-    case 'shoot': return { arm: 'aim', draw: 0, bob: -0.5 };
-    case 'hurt': return { arm: 'slump', bob: 1, hunch: -1, lift: 0 };
-    case 'collapse': return { arm: 'slump', bob: 3, hunch: 2 };
-    case 'reach': return { arm: 'reach', bob: 0 };
+    case 'idle': return { legs: [[0.05, 0.05], [-0.07, 0.03]], arms: [[0.06 + 0.03 * s(ph), 0.12], [-0.04, 0.12]], lean: 0.02 * s(ph) };
+    case 'walk': return gait(0.42, 0.02, 0.85, 0.08, 0.38, 0.3, 0.05);
+    case 'run': return gait(0.72, 0.12, 1.4, 0.2, 0.75, 1.5, 0.2);
+    case 'build': {
+      const up = [2.6, 2.9, 1.2, 0.7][f];
+      return { legs: [[0.25, 0.5], [-0.15, 0.35]], arms: [[up, f < 2 ? 0.9 : 0.2], [0.5, 0.6]], lean: f >= 2 ? 0.25 : 0.1, tool: 'hammer' };
+    }
+    case 'aim': return { legs: [[0.3, 0.1], [-0.28, 0.08]], arms: [[1.57, 0], [1.4, f ? 1.9 : 1.2]], lean: -0.04, tool: 'bow', draw: f ? 1 : 0 };
+    case 'shoot': return { legs: [[0.3, 0.1], [-0.28, 0.08]], arms: [[1.57, 0], [1.2, 0.6]], lean: -0.08, tool: 'bow', draw: 0 };
+    case 'hurt': return { legs: [[0.2, 0.6], [-0.2, 0.5]], arms: [[-0.3, 0.6], [-0.2, 0.5]], lean: -0.22, headTilt: -1 };
+    case 'collapse': return { legs: [[1.3, 2.4], [0.9, 2.3]], arms: [[0.2, 0.1], [0.1, 0.1]], lean: 0.6, headTilt: 1 };
+    case 'reach': return { legs: [[0.15, 0.15], [-0.1, 0.1]], arms: [[2.2, 0.3], [0.2, 0.2]], lean: 0.06 };
   }
-  return {};
+  return humanPose('idle', 0, 1);
 }
 
+function humanFrame(kind, f, n, look, hollow) {
+  const c = cv(HUMAN.w, HUMAN.h), g = cx(c);
+  drawHuman(g, humanPose(kind, f, n, hollow), look, hollow);
+  outline(c, hollow ? 'rgba(14,14,20,0.9)' : 'rgba(22,14,12,0.85)');
+  return { r: c, l: flipX(c) };
+}
+
+export const HUMAN_VARIANTS = 8;
 export function buildHumans() {
-  const defs = { idle: 2, walk: 6, run: 6, build: 3, aim: 2, shoot: 1, hurt: 1, collapse: 1, reach: 1 };
+  const defs = { idle: 4, walk: 8, run: 8, build: 4, aim: 2, shoot: 1, hurt: 1, collapse: 1, reach: 1 };
   const out = { citizen: [], hollow: null };
-  for (let v = 0; v < CLOTH.length; v++) {
+  for (let v = 0; v < HUMAN_VARIANTS; v++) {
+    const o = OUTFIT[v % OUTFIT.length];
+    const look = { skin: SKIN[(v * 3 + 1) % SKIN.length], hair: HAIR[(v * 5) % HAIR.length], style: [0, 1, 4, 3, 2, 0, 1, 4][v], tunic: o[0], legs: o[1], boots: o[2] };
     const set = {};
-    for (const [k, n] of Object.entries(defs)) {
-      set[k] = [];
-      for (let f = 0; f < n; f++) { const c = cv(22, 30), g = cx(c); drawHuman(g, humanPose(k, f, n), CLOTH[v], false); set[k].push({ r: c, l: flipX(c) }); }
-    }
+    for (const [k, n] of Object.entries(defs)) set[k] = Array.from({ length: n }, (_, f) => humanFrame(k, f, n, look, false));
     out.citizen.push(set);
   }
-  const hset = {};
-  const hd = { idle: 2, walk: 6 };
-  for (const [k, n] of Object.entries(hd)) {
-    hset[k] = [];
-    for (let f = 0; f < n; f++) {
-      const p = humanPose(k, f, n); p.hunch = 2; p.arm = 'slump'; p.sw = Math.round((p.sw || 0) * 0.6);
-      const c = cv(22, 30), g = cx(c); drawHuman(g, p, HOLLOW, true); hset[k].push({ r: c, l: flipX(c) });
-    }
-  }
-  out.hollow = hset;
+  const H2 = { skin: HOLLOW_LOOK.skin, hair: HOLLOW_LOOK.hair, style: 1, tunic: HOLLOW_LOOK.tunic, legs: HOLLOW_LOOK.legs, boots: HOLLOW_LOOK.boots };
+  out.hollow = { idle: [0, 1].map((f) => humanFrame('idle', f, 2, H2, true)), walk: Array.from({ length: 8 }, (_, f) => humanFrame('walk', f, 8, H2, true)) };
   return out;
 }
 

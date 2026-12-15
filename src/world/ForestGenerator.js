@@ -3,6 +3,16 @@
 // groves, deadwood — whose parameters blend smoothly across borders. Every depth layer, the canopy,
 // light shafts, fog and the woodland floor are placed from those parameters.
 import { RNG, clamp } from '../core/util.js';
+import { CFG } from '../config.js';
+
+// Gameplay-plane trees must always fit on screen, crown included (a tree sprite is h + 6 px tall and
+// stands 2 px below the walking line). Tall kinds are compressed smoothly toward this ceiling.
+const MAXH = CFG.view.groundY - 12;
+export function fitHeight(h) {
+  const knee = MAXH * 0.8;
+  if (h <= knee) return Math.round(h);
+  return Math.round(knee + (MAXH - knee) * (1 - Math.exp(-(h - knee) / (MAXH - knee))));
+}
 
 /** Gameplay-plane size ranges (px), trunk width as a fraction of height, wind flexibility. */
 export const TREE_KINDS = {
@@ -34,12 +44,14 @@ export const REGION_TYPES = {
   glade: { gp: 0.13, back: 0.32, mid: 0.55, dist: 0.8, far: 0.9, canopy: 0.12, fog: 0.62, rays: 0.6, floor: 'glade', grass: 0.8, litter: 0.2, mix: { birch: 2, sapling: 2, youngOak: 2, beechTall: 1, firYoung: 1, ashSparse: 1 } },
   sparse: { gp: 0.3, back: 0.45, mid: 0.7, dist: 0.9, far: 1, canopy: 0.35, fog: 0.45, rays: 0.8, floor: 'forest', grass: 0.4, litter: 0.6, mix: { pineTall: 3, beechTall: 2, ashSparse: 2, spruce: 1, sapling: 1 } },
   mixed: { gp: 0.5, back: 0.75, mid: 0.85, dist: 1, far: 1, canopy: 0.5, fog: 0.4, rays: 0.6, floor: 'forest', grass: 0.3, litter: 0.7, mix: { beechTall: 2, oakAncient: 0.6, elmVase: 1.5, spruce: 1.5, ashSparse: 1, youngOak: 1, leaner: 0.8, halfBare: 0.6, coppice: 1, sapling: 1, deadSnag: 0.3 } },
-  dense: { gp: 0.72, back: 1, mid: 1, dist: 1, far: 1, canopy: 0.85, fog: 0.35, rays: 0.4, floor: 'deep', grass: 0.1, litter: 0.9, mix: { spruce: 2, spruceOld: 1.5, beechTall: 1.5, elmVase: 1, oakAncient: 0.6, firYoung: 1, coppice: 0.6, brokenTrunk: 0.4 } },
-  dark: { gp: 0.6, back: 1, mid: 1, dist: 1, far: 1, canopy: 1, fog: 0.75, rays: 0.15, floor: 'dark', grass: 0, litter: 1, mix: { spruceOld: 2, rootGiant: 0.5, oakAncient: 1, deadSnag: 0.8, brokenTrunk: 0.8, spruce: 1, halfBare: 0.6 } },
-  ancient: { gp: 0.3, back: 0.7, mid: 0.9, dist: 1, far: 1, canopy: 0.75, fog: 0.6, rays: 0.75, floor: 'ancient', grass: 0.1, litter: 0.8, mix: { rootGiant: 1.2, oakAncient: 2, elmVase: 0.8, brokenTrunk: 0.6, sapling: 0.6 } },
+  dense: { deep: 0.45, gp: 0.9, back: 1, mid: 1, dist: 1, far: 1, canopy: 0.85, fog: 0.35, rays: 0.4, floor: 'deep', grass: 0.1, litter: 0.9, mix: { spruce: 2, spruceOld: 1.5, beechTall: 1.5, elmVase: 1, oakAncient: 0.6, firYoung: 1, coppice: 0.6, brokenTrunk: 0.4 } },
+  dark: { deep: 1, gp: 1.05, back: 1, mid: 1, dist: 1, far: 1, canopy: 1, fog: 0.75, rays: 0.15, floor: 'dark', grass: 0, litter: 1, mix: { spruceOld: 2, rootGiant: 0.5, oakAncient: 1, deadSnag: 0.8, brokenTrunk: 0.8, spruce: 1, halfBare: 0.6 } },
+  ancient: { deep: 0.35, gp: 0.42, back: 0.7, mid: 0.9, dist: 1, far: 1, canopy: 0.75, fog: 0.6, rays: 0.75, floor: 'ancient', grass: 0.1, litter: 0.8, mix: { rootGiant: 1.2, oakAncient: 2, elmVase: 0.8, brokenTrunk: 0.6, sapling: 0.6 } },
   pines: { gp: 0.55, back: 0.85, mid: 0.95, dist: 1, far: 1, canopy: 0.45, fog: 0.5, rays: 0.7, floor: 'needle', grass: 0.2, litter: 0.6, mix: { pineTall: 3, spruce: 2, spruceOld: 1, pineLean: 0.8, firYoung: 1.2, deadSnag: 0.3 } },
   birches: { gp: 0.5, back: 0.6, mid: 0.7, dist: 0.9, far: 1, canopy: 0.3, fog: 0.3, rays: 0.5, floor: 'glade', grass: 0.6, litter: 0.4, mix: { birch: 3, birchTwin: 1.5, sapling: 1, ashSparse: 0.8, youngOak: 0.5 } },
   saplings: { gp: 0.8, back: 0.5, mid: 0.7, dist: 0.9, far: 1, canopy: 0.2, fog: 0.35, rays: 0.4, floor: 'glade', grass: 0.6, litter: 0.3, mix: { sapling: 3, firYoung: 2, youngOak: 1.5, birch: 0.8, beechTall: 0.4 } },
+  // the foot of the rock wall at the end of the world: scree, a few gnarled survivors, heavy mist
+  rockfoot: { gp: 0.14, back: 0.35, mid: 0.6, dist: 0.85, far: 1, canopy: 0, fog: 0.85, rays: 0, floor: 'rocky', grass: 0.15, litter: 0.3, mix: { deadSnag: 2, pineLean: 1.5, spruceOld: 1, brokenTrunk: 1 } },
   deadwood: { gp: 0.4, back: 0.55, mid: 0.7, dist: 0.9, far: 1, canopy: 0.2, fog: 0.85, rays: 0.2, floor: 'dead', grass: 0.4, litter: 0.6, mix: { deadSnag: 3, brokenTrunk: 2, halfBare: 1.5, leaner: 1, spruceOld: 0.6, sapling: 0.4 } },
 };
 
@@ -53,12 +65,27 @@ const FLOOR_PROPS = {
   ancient: { stone: 1.2, rock: 1.5, fern: 2, mush: 1.2, log: 0.5, stub: 0.5 },
   needle: { fern: 1, rock: 1.2, branch: 1.5, mush: 0.8, sapling: 1, grass: 0.5 },
   dead: { branch: 2.5, log: 1, stub: 1.2, mush: 1.5, grass: 1, rock: 0.6 },
+  rocky: { rock: 4, stone: 0.6, branch: 0.6, grass: 1, stub: 0.4 },
 };
+
+// which landmarks each kind of floor may hold (weights)
+const LANDMARKS = {
+  meadow: { stones: 1, well: 0.6, cart: 0.8, shrine: 0.8, waystone: 1 },
+  glade: { shrine: 1, waystone: 0.8, cart: 0.5, stones: 0.6, well: 0.4 },
+  forest: { cabin: 1, cart: 0.6, waystone: 0.8, shrine: 0.6, bigLog: 0.8 },
+  deep: { bigLog: 1, statue: 0.8, cabin: 0.5, shrine: 0.4 },
+  dark: { bigLog: 1, statue: 1, shrine: 0.3 },
+  ancient: { statue: 1, stones: 1.2, bigLog: 0.5 },
+  needle: { cabin: 1, waystone: 0.6, bigLog: 0.6 },
+  dead: { cart: 1, bigLog: 1, statue: 0.5 },
+};
+/** Half-widths used to keep trees and props from crowding a landmark. */
+export const LANDMARK_HALF = { cabin: 50, stones: 56, shrine: 18, cart: 34, statue: 16, well: 20, waystone: 14, bigLog: 82, fungi: 6 };
 
 // parallax of each depth layer (gameplay = 1)
 export const PARALLAX = { mount: 0.04, far: 0.1, dist: 0.22, mid: 0.42, back: 0.7, gp: 1, fg: 1.38 };
 
-const PKEYS = ['gp', 'back', 'mid', 'dist', 'far', 'canopy', 'fog', 'rays', 'grass', 'litter'];
+const PKEYS = ['gp', 'back', 'mid', 'dist', 'far', 'canopy', 'fog', 'rays', 'grass', 'litter', 'deep'];
 const STEP = 8, XR = 6400;
 
 function weighted(rng, w) {
@@ -89,14 +116,19 @@ export class Forest {
       return weighted(rng, w);
     };
     for (const side of [-1, 1]) {
-      const zs = ctx.zones.filter((z) => z.side === side).map((z) => ({ a: Math.min(Math.abs(z.a), Math.abs(z.b)), b: Math.max(Math.abs(z.a), Math.abs(z.b)), kind: z.kind })).sort((p, q) => p.a - q.a);
+      const zs = ctx.zones.filter((z) => z.side === side).map((z) => ({ a: Math.min(Math.abs(z.a), Math.abs(z.b)), b: Math.max(Math.abs(z.a), Math.abs(z.b)), kind: z.kind, biome: z.biome })).sort((p, q) => p.a - q.a);
       const out = [];
       const add = (a, b, type) => { if (b - a > 4) out.push({ a, b, type }); };
       let d = 140, prev = null;
       for (const z of zs) {
         if (z.a > d) { const t = d < 300 ? (rng.chance(0.5) ? 'saplings' : 'glade') : forestPick(d, prev); add(d, z.a, t); prev = t; }
         const a = Math.max(d, z.a);
-        if (z.kind === 'rabbit') {
+        if (z.biome) {
+          // a set piece: deep dark woods fade in through a dense fringe
+          if (z.biome === 'dark' && z.b - a > 220) { add(a, a + 70, 'dense'); add(a + 70, z.b - 50, 'dark'); add(z.b - 50, z.b, 'dense'); }
+          else add(a, z.b, z.biome);
+          prev = z.biome;
+        } else if (z.kind === 'rabbit') {
           const t = rng.chance(0.55) ? 'meadow' : 'glade';
           if (z.b - a > 170 && rng.chance(0.6)) {
             const edge = rng.range(60, 90), atStart = rng.chance(0.5), e = rng.chance(0.5) ? 'birches' : 'saplings';
@@ -112,7 +144,9 @@ export class Forest {
         }
         d = Math.max(d, z.b);
       }
-      while (d < XR) { const len = rng.range(220, 420), t = forestPick(d, prev); add(d, d + len, t); prev = t; d += len; }
+      const foot = ctx.halfWidth - 340;
+      while (d < foot) { const len = Math.min(foot - d, rng.range(220, 420)), t = forestPick(d, prev); add(d, d + len, t); prev = t; d += len; }
+      add(foot, XR, 'rockfoot');
       for (const r of out) R.push(side > 0 ? r : { a: -r.b, b: -r.a, type: r.type });
     }
     R.sort((p, q) => p.a - q.a);
@@ -131,7 +165,7 @@ export class Forest {
     this.P = {};
     for (const k of PKEYS) {
       let a = new Float32Array(n);
-      for (let i = 0; i < n; i++) a[i] = REGION_TYPES[this.regionAt(-XR + i * STEP).type][k];
+      for (let i = 0; i < n; i++) a[i] = REGION_TYPES[this.regionAt(-XR + i * STEP).type][k] ?? 0;
       for (let pass = 0; pass < 2; pass++) {       // gradual transitions (~±70px)
         const b = new Float32Array(n);
         let s = 0, c = 0; const rad = 9;
@@ -169,21 +203,46 @@ export class Forest {
       for (const c of ctx.camps) if (Math.abs(x - c.x) < 52 + pad) return true;
       for (const c of ctx.clearDefs) if (Math.abs(x - c.x) < 44 + pad) return true;
       for (const r of ctx.ruins) if (Math.abs(x - r.x) < 64 + pad) return true;
+      for (const st of ctx.streams) if (Math.abs(x - st.x) < st.w + 26 + pad) return true;
+      if (Math.abs(x) > H - 300) return true;                     // the rock wall
+      for (const l of this.landmarks || []) if (l.k !== 'fungi' && Math.abs(x - l.x) < LANDMARK_HALF[l.k] + 6 + pad) return true;
       return false;
     };
+    // --- landmarks: structures and decor to discover, chosen by the character of the floor
+    this.landmarks = [];
+    for (const side of [-1, 1]) {
+      let last = '';
+      for (let d = 300; d < H - 380;) {
+        d += rng.range(110, 230);
+        const x = side * d, opts = LANDMARKS[this.floorAt(x)];
+        if (!opts) continue;
+        const k = weighted(rng, opts), half = LANDMARK_HALF[k];
+        if (k === last || blocked(x, half + 4)) continue;
+        this.landmarks.push({ x: Math.round(x), k, v: rng.int(0, 5), seed: rng.int(1, 1e6) }); last = k;
+      }
+      // glowing fungi carpet the deep woods
+      for (let d = 260; d < H - 330;) {
+        d += rng.range(40, 120);
+        const x = side * d;
+        if (this.param('deep', x) < 0.5 || blocked(x, 4)) continue;
+        this.landmarks.push({ x: Math.round(x), k: 'fungi', v: rng.int(0, 5), seed: rng.int(1, 1e6) });
+      }
+    }
+    this.landmarks.sort((a, b) => a.x - b.x);
     // --- gameplay plane: individually recognisable, spaced for readability
     const trees = [];
     const kindAt = (x) => weighted(rng, this.mixAt(x));
     const addTree = (x, kind, hk = rng.next()) => {
-      const K = TREE_KINDS[kind], h = K.hr[0] + (K.hr[1] - K.hr[0]) * hk;
+      const K = TREE_KINDS[kind], h = fitHeight(K.hr[0] + (K.hr[1] - K.hr[0]) * hk);
       const prev = trees[trees.length - 1];
-      if (prev && Math.abs(prev.x - x) < (prev.tw + K.tw * h) * 1.4 + 12) return false;
+      const deep = this.param('deep', x);   // trunks crowd together in the deep woods
+      if (prev && Math.abs(prev.x - x) < (prev.tw + K.tw * h) * (1.4 - deep * 0.75) + 12 - deep * 8) return false;
       trees.push({ x: Math.round(x), kind, h: Math.round(h), tw: K.tw * h, seed: rng.int(1, 1e6), flex: K.flex, ph: rng.next() * 6.28, hidden: false });
       return true;
     };
     for (let x = -H - 420; x < H + 420;) {
       const g = this.param('gp', x);
-      x += Math.min(900, (46 / Math.max(0.03, g)) * rng.range(0.5, 1.45));
+      x += Math.min(900, (28 / Math.max(0.03, g)) * rng.range(0.5, 1.45));
       if (blocked(x)) continue;
       addTree(x, kindAt(x));
     }
@@ -193,14 +252,14 @@ export class Forest {
       if (open) {
         let x = (open.a + open.b) / 2;
         for (let k = 0; k < 8 && blocked(x, 10); k++) x += rng.range(-40, 40);
-        if (!blocked(x, 10)) { trees.push({ x: Math.round(x), kind: rng.chance(0.5) ? 'rootGiant' : 'oakAncient', h: rng.chance(0.5) ? 380 : 260, tw: 26, seed: rng.int(1, 1e6), flex: 0.35, ph: rng.next() * 6.28, hidden: false }); }
+        if (!blocked(x, 10)) { trees.push({ x: Math.round(x), kind: rng.chance(0.5) ? 'rootGiant' : 'oakAncient', h: fitHeight(rng.chance(0.5) ? 380 : 260), tw: 26, seed: rng.int(1, 1e6), flex: 0.35, ph: rng.next() * 6.28, hidden: false }); }
       }
       const fx = side * rng.range(212, 262);
-      if (!blocked(fx)) trees.push({ x: Math.round(fx), kind: rng.chance(0.5) ? 'pineTall' : 'beechTall', h: rng.int(270, 320), tw: 10, seed: rng.int(1, 1e6), flex: 0.7, ph: rng.next() * 6.28, hidden: false });
+      if (!blocked(fx)) trees.push({ x: Math.round(fx), kind: rng.chance(0.5) ? 'pineTall' : 'beechTall', h: fitHeight(rng.int(270, 320)), tw: 10, seed: rng.int(1, 1e6), flex: 0.7, ph: rng.next() * 6.28, hidden: false });
     }
     trees.sort((p, q) => p.x - q.x);
     // drop any monument/framing tree that crowds a neighbour
-    this.trees = trees.filter((t, i) => { const n = trees[i + 1]; return !n || Math.abs(n.x - t.x) > (t.tw + n.tw) * 1.2 + 10 || t.h >= n.h; });
+    this.trees = trees.filter((t, i) => { const n = trees[i + 1]; return !n || Math.abs(n.x - t.x) > (t.tw + n.tw) * (1.2 - this.param('deep', t.x) * 0.7) + 10 - this.param('deep', t.x) * 6 || t.h >= n.h; });
 
     // --- background layers (u = x * parallax), pooled sprites chosen per region
     const layer = (key, p, spacing, maxV) => {
@@ -241,7 +300,8 @@ export class Forest {
     this.fg = [];
     for (let x = -H - 300; x < H + 300;) {
       x += rng.range(900, 1800);
-      if (Math.abs(x) > 300 && this.param('canopy', x) > 0.45) this.fg.push({ x: Math.round(x), kind: 'trunk', v: rng.int(0, 3), seed: rng.int(1, 1e6) });
+      // (foreground trunks were dropped: their crowns would always be cut off by the top of the screen)
+      rng.int(0, 3); rng.int(1, 1e6);
     }
     for (let x = -H - 300; x < H + 300;) {
       x += rng.range(90, 230);
@@ -259,6 +319,9 @@ export class Forest {
       if (Math.abs(x) < 56) return true;
       for (const s of ctx.wallSlots) if (Math.abs(Math.abs(x) - s) < 16) return true;
       for (const c of ctx.camps) if (Math.abs(x - c.x) < 44) return true;
+      for (const st of ctx.streams) if (Math.abs(x - st.x) < st.w + 7) return true;
+      if (Math.abs(x) > H - 240) return Math.abs(x) > H - 160 || (x * 7) % 3 > 1;   // only scree right below the wall
+      for (const l of this.landmarks) if ((l.k === 'cabin' || l.k === 'well' || l.k === 'shrine') && Math.abs(x - l.x) < LANDMARK_HALF[l.k] * 0.7) return true;
       return false;
     };
     for (let x = -H + 10; x < H - 10;) {
@@ -274,6 +337,10 @@ export class Forest {
         this.props.push({ x: px, k: kind, v: rng.int(0, 5), seed: rng.int(1, 1e6), h: rng.range(0.7, 1.4), ph: rng.next() * 6.28, hidden: false });
         if (kind === 'fern' && rng.chance(0.3)) this.props.push({ x: px + rng.int(-8, 8), k: 'mush', v: rng.int(0, 5), seed: rng.int(1, 1e6), h: 1, ph: 0, hidden: false });
       }
+    }
+    // reeds and stones along the stream banks
+    for (const st of ctx.streams) for (const s2 of [-1, 1]) for (let i = 0; i < 3; i++) {
+      this.props.push({ x: Math.round(st.x + s2 * (st.w + 6 + rng.range(0, 14))), k: i === 2 ? 'rock' : 'grass', v: rng.int(0, 5), seed: rng.int(1, 1e6), h: rng.range(1, 1.5), ph: rng.next() * 6.28, hidden: false });
     }
     // stones around ruins
     for (const r of ctx.ruins) for (let k = 0; k < 4; k++) this.props.push({ x: Math.round(r.x + rng.range(-70, 70)), k: rng.chance(0.4) ? 'stone' : 'rock', v: rng.int(0, 5), seed: rng.int(1, 1e6), h: 1, ph: 0, hidden: false });

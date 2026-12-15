@@ -1,10 +1,10 @@
 // Central balancing & tuning file. Everything gameplay-related lives here.
 export const CFG = {
   // logical width follows the window's aspect ratio so the canvas fills the page (set at load)
-  view: { w: (typeof window !== 'undefined' && window.innerHeight) ? Math.max(640, Math.min(1100, Math.round(360 * window.innerWidth / window.innerHeight))) : 640, h: 360, groundY: 292 },
+  view: { w: (typeof window !== 'undefined' && window.innerHeight) ? Math.max(640, Math.min(1100, Math.round(360 * window.innerWidth / window.innerHeight))) : 640, h: 360, groundY: 326 },
 
   world: {
-    halfWidth: 2000,
+    halfWidth: 4600,       // the rock walls with the shadows' caves stand at both ends
     wallSlots: [170, 300, 440, 600, 800, 1020], // distance from the flame, per side
     blockedFrom: 2,        // wall slots with index >= this need a blocking tree cleared first
     camps: [               // mirrored on both sides
@@ -12,6 +12,9 @@ export const CFG = {
       { x: 720, max: 2, total: 12, initial: 1 },
       { x: 1250, max: 3, total: 12, initial: 2 },
       { x: 1850, max: 3, total: 12, initial: 2 },
+      { x: 2700, max: 3, total: 10, initial: 2 },
+      { x: 3400, max: 3, total: 10, initial: 2 },
+      { x: 4080, max: 2, total: 8, initial: 1 },
     ],
     campRespawn: [40, 70],
     zones: [               // mirrored; grassland -> rabbits, forest -> deer
@@ -21,6 +24,18 @@ export const CFG = {
       { kind: 'deer', a: 940, b: 1190, cap: 2, respawn: 90 },
       { kind: 'rabbit', a: 1260, b: 1500, cap: 3, respawn: 40 },
       { kind: 'deer', a: 1550, b: 1850, cap: 2, respawn: 90 },
+      // beyond the old edge: biome sets the landscape (deep dark woods, the waterfall meadow, ...)
+      { kind: 'deer', a: 1920, b: 2320, cap: 2, respawn: 90, biome: 'dark' },
+      { kind: 'rabbit', a: 2380, b: 2820, cap: 4, respawn: 40, biome: 'meadow' },
+      { kind: 'deer', a: 2880, b: 3320, cap: 2, respawn: 90, biome: 'ancient' },
+      { kind: 'rabbit', a: 3380, b: 3660, cap: 3, respawn: 40, biome: 'glade' },
+      { kind: 'deer', a: 3720, b: 4240, cap: 2, respawn: 90, biome: 'dark' },
+    ],
+    caveMouth: 110,        // distance of the cave mouth from the world edge
+    streams: [             // mirrored with jitter: distance from the flame, half-width, waterfall size (0 none)
+      { x: 1120, w: 9, fall: 0.4 },
+      { x: 2480, w: 15, fall: 1 },
+      { x: 3580, w: 11, fall: 0.7 },
     ],
     extraTrees: 4,         // clearable trees per side on top of slot blockers
     plantRegrow: 110,

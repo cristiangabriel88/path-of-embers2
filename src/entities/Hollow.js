@@ -37,7 +37,7 @@ export class Hollow {
     if (this.stateT <= 0) {
       if (this.state === 'idle') {
         this.state = 'wander'; this.stateT = 2 + Math.random() * 4;
-        this.goal = clamp(home + (Math.random() - 0.5) * 140, -CFG.world.halfWidth + 40, CFG.world.halfWidth - 40);
+        this.goal = clamp(home + (Math.random() - 0.5) * 140, -CFG.world.halfWidth + 220, CFG.world.halfWidth - 220);
       } else { this.state = 'idle'; this.stateT = 2 + Math.random() * 5; }
     }
     let target = 0;

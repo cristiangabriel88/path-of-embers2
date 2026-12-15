@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>People preview</title>
+<style>body{margin:0;background:#6d7f74}canvas{image-rendering:pixelated;display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script type="module">
+// Dev tool: every human animation frame, all variants, plus hollows. ?scale=4
+import { buildHumans, HUMAN } from '../src/rendering/PixelArt.js';
+const sc = +(new URLSearchParams(location.search).get('scale') || 4);
+const H = buildHumans(), rows = [...H.citizen, H.hollow];
+const kinds = ['idle', 'walk', 'run', 'build', 'aim', 'shoot', 'hurt', 'collapse', 'reach'];
+const cols = kinds.reduce((n, k) => n + (H.citizen[0][k].length), 0);
+const c = document.getElementById('c'); c.width = cols * (HUMAN.w + 2); c.height = rows.length * (HUMAN.h + 2);
+c.style.width = c.width * sc + 'px';
+const g = c.getContext('2d');
+rows.forEach((set, r) => { let x = 0; for (const k of kinds) for (const fr of set[k] || []) { g.fillStyle = '#5c6e63'; g.fillRect(x, r * (HUMAN.h + 2) + HUMAN.h - 1, HUMAN.w, 1); g.drawImage(fr.r, x, r * (HUMAN.h + 2)); x += HUMAN.w + 2; } });
+window.done = true;
+</script></body></html>

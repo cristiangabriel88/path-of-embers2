@@ -50,9 +50,9 @@ export class Animal {
       const d = Math.abs(c.x - this.x);
       if (d < td * (c.state === 'hunting' || c.state === 'aiming' ? 0.7 : 0.9)) { td = d; threat = c; }
     }
-    const lo = this.zone ? this.zone.a - 90 : -CFG.world.halfWidth + 60;
-    const hi = this.zone ? this.zone.b + 90 : CFG.world.halfWidth - 60;
-    const hard = CFG.world.halfWidth - 70;
+    const lo = this.zone ? this.zone.a - 90 : -CFG.world.halfWidth + 220;
+    const hi = this.zone ? this.zone.b + 90 : CFG.world.halfWidth - 220;
+    const hard = CFG.world.halfWidth - 220;
     this.stateT -= dt;
     this.fleeT = Math.max(0, (this.fleeT || 0) - dt);
     let target = 0;
@@ -79,7 +79,7 @@ export class Animal {
       else { target = Math.sign(dx) * this.cfg.speed; this.facing = Math.sign(dx); }
     }
     this.vx += (target - this.vx) * Math.min(1, dt * smooth);
-    this.x = clamp(this.x + this.vx * dt, -CFG.world.halfWidth + 40, CFG.world.halfWidth - 40);
+    this.x = clamp(this.x + this.vx * dt, -CFG.world.halfWidth + 200, CFG.world.halfWidth - 200);
     this.gait = ((this.gait || 0) + Math.abs(this.vx) * dt / (Math.abs(this.vx) > 55 ? 64 : 30)) % 1000;
     // rabbit hop arc
     if (this.kind === 'rabbit') {

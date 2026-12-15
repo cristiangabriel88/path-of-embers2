@@ -7,6 +7,7 @@ import { buildTree, IBuf, hash, vnoise, cluster } from './TreeArt.js';
 import { recolor, LRU } from './SpriteBank.js';
 import { L_BACK, L_MID, L_DIST, L_FAR, L_MOUNT, lv, at } from './Materials.js';
 import { TREE_KINDS, PARALLAX } from '../../world/ForestGenerator.js';
+import { fitTree } from './ForestRenderer.js';
 import { mulberry32 } from '../../core/util.js';
 
 const W = CFG.view.w, GY = CFG.view.groundY;
@@ -25,8 +26,8 @@ export class Layers {
   constructor(forest) {
     this.forest = forest;
     this.pool = new Map();          // layer:kind:v -> material sprite
-    this.maps = new LRU(90);        // layer:chunk -> material map
-    this.canv = new LRU(140);       // layer:chunk:kf -> canvas
+    this.maps = new LRU(160);       // layer:chunk -> material map
+    this.canv = new LRU(260);       // layer:chunk:kf -> canvas
   }
 
   sprite(name, kind, v) {
@@ -35,7 +36,8 @@ export class Layers {
     if (!s) {
       const S = LAYER_SPEC[name], K = TREE_KINDS[kind];
       const h = Math.max(5, (K.hr[0] + (K.hr[1] - K.hr[0]) * (v / 3 + 0.12)) * S.scale);
-      s = buildTree(kind, h, 7000 + v * 131 + name.length * 977 + kind.length * 31, S.d);
+      // never taller than the room between this layer's ridge and the top of its chunk buffer
+      s = fitTree(kind, h, 7000 + v * 131 + name.length * 977 + kind.length * 31, S.d, Math.round(S.base - S.ridge * 1.4 - S.top) - 2);
       this.pool.set(key, s);
     }
     return s;
@@ -123,10 +125,44 @@ export class Layers {
     return c;
   }
 
+  /** Chunk indices of a layer visible from camera x. */
+  range(name, camX) {
+    const off = camX * LAYER_SPEC[name].p - W / 2;
+    return [Math.floor(off / CW), Math.floor((off + W + 2) / CW)];
+  }
+
+  /** Loader steps: every chunk map the camera can ever reach. */
+  *preloadMaps() {
+    const lim = CFG.world.halfWidth - W / 2 + 20;
+    for (const name of Object.keys(LAYER_SPEC)) {
+      const [a] = this.range(name, -lim), [, b] = this.range(name, lim);
+      for (let k = a; k <= b; k++) { this.chunkMap(name, k); yield; }
+    }
+  }
+  /** Loader steps: palette canvases for one keyframe around a camera position. */
+  *preloadView(camX, kf) {
+    for (const name of Object.keys(LAYER_SPEC)) {
+      const [a, b] = this.range(name, camX);
+      for (let k = a - 1; k <= b + 1; k++) { this.canvas(name, k, kf); yield; }
+    }
+  }
+  /** Runtime warm-up of the chunks about to scroll in and of the next keyframe. */
+  prewarm(camX, kfs, over) {
+    for (const kf of kfs) for (const name of Object.keys(LAYER_SPEC)) {
+      const [a, b] = this.range(name, camX);
+      for (let k = a - 1; k <= b + 1; k++) {
+        if (this.canv.has(name + ':' + k + ':' + kf)) continue;
+        this.canvas(name, k, kf);
+        if (over()) return;
+      }
+    }
+  }
+
+  /** camX may be fractional: on the high-resolution display the layer then glides by sub-pixel steps. */
   draw(ctx, name, camX, atm) {
     const S = LAYER_SPEC[name];
-    const off = Math.round(camX * S.p) - W / 2;
-    const k0 = Math.floor(off / CW), k1 = Math.floor((off + W) / CW);
+    const off = camX * S.p - W / 2;
+    const k0 = Math.floor(off / CW), k1 = Math.floor((off + W + 2) / CW);
     for (let k = k0; k <= k1; k++) {
       const x = k * CW - off;
       ctx.drawImage(this.canvas(name, k, atm.kA), x, S.top);

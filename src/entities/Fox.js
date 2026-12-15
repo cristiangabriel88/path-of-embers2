@@ -131,7 +131,7 @@ export class Fox {
       this.vx = approach(this.vx, 0, F.decel * dt);
     }
     this.gait = (this.gait + Math.abs(this.vx) * dt / (Math.abs(this.vx) > 100 ? 54 : 27)) % 1000;
-    this.x = clamp(this.x + this.vx * dt, -CFG.world.halfWidth + 30, CFG.world.halfWidth - 30);
+    this.x = clamp(this.x + this.vx * dt, -CFG.world.halfWidth + 90, CFG.world.halfWidth - 90); // up into the cave mouth
     if (this.z > 0 || this.vz > 0) { this.vz -= 520 * dt; this.z += this.vz * dt; if (this.z <= 0) { this.z = 0; this.vz = 0; } }
 
     // stamina

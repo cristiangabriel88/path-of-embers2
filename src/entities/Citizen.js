@@ -22,7 +22,7 @@ export class Citizen {
     this.invuln = 0; this.dead = false;
     this.blacklist = new Map();  // target id -> time when usable again
     this.workT = 0; this.hammerT = 0;
-    this.variant = Math.floor(Math.random() * 4);
+    this.variant = Math.floor(Math.random() * 8);
     this.restoredFlash = o.flash || 0;
     this.id = 0;
     this.hollowT = 0;

@@ -681,7 +681,8 @@ export function buildTree(name, h, seed, d = 3) {
   const fn = D[name] || D.youngOak;
   const rng = mulberry32((seed * 9301 + 49297) | 0);
   h = Math.max(6, Math.round(h));
-  const W = Math.ceil(h * 1.25) + 30, H = h + 6;
+  // generous headroom: crowns may rise well above the nominal height and must never be clipped flat
+  const W = Math.ceil(h * 1.25) + 30, H = h + 6 + Math.ceil(h * 0.8) + 24;
   const B = new IBuf(W, H);
   const P = { h, d, bx: W >> 1, by: H - 1, seed: seed | 0 };
   const meta = fn(B, rng, P) || {};

@@ -5,7 +5,7 @@ import { CFG } from '../../config.js';
 import { makeCanvas } from './SpriteBank.js';
 import { hash } from './TreeArt.js';
 
-const W = CFG.view.w, GY = CFG.view.groundY;
+const W = CFG.view.w + 2, GY = CFG.view.groundY;
 const TW = 512;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -63,7 +63,7 @@ export class Fog {
     g.clearRect(0, 0, s.width, s.height);
     const off = (((camX * B.p + this.drift * B.drift) % TW) + TW) % TW;
     const tex = this.tex[B.tex];
-    for (let x = -Math.round(off); x < W; x += TW) g.drawImage(tex, x, 0, TW, h);
+    for (let x = -off; x < W; x += TW) g.drawImage(tex, x, 0, TW, h);
     // soft base haze so the bank never reads as separate puffs
     const base = g.createLinearGradient(0, 0, 0, h);
     base.addColorStop(0, 'rgba(255,255,255,0)'); base.addColorStop(0.7, 'rgba(255,255,255,0.35)'); base.addColorStop(1, 'rgba(255,255,255,0.55)');

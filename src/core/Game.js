@@ -50,6 +50,7 @@ export class Game {
     this.fox.facing = -1;
     this.flame = new Flame();
     this.fx.clear();
+    this.wisps = [];
     this.projectiles = []; this.citizens = []; this.hollows = []; this.shadows = []; this.animals = []; this.orbs = [];
     this.blockers = [];
     this.stats = { nights: 0, restored: 0, maxPop: 0, kills: 0, hunted: 0 };
@@ -84,7 +85,8 @@ export class Game {
     this.settle = { left: 0, right: 0 };
   }
 
-  newGame(seed = Math.floor(Math.random() * 1e9)) {
+  /** A new game takes place in the world shown on the title screen, which the loader has already built. */
+  newGame(seed = this.demoSeed ?? Math.floor(Math.random() * 1e9)) {
     this.build(seed);
     this.demo = false;
     this.mode = 'playing';
@@ -99,8 +101,9 @@ export class Game {
   }
 
   /** Title screen: the real world, fox sitting beside a burning flame. */
-  startDemo() {
-    this.build(Math.floor(Math.random() * 1e9));
+  startDemo(seed = Math.floor(Math.random() * 1e9)) {
+    this.demoSeed = seed;
+    this.build(seed);
     this.demo = true; this.mode = 'title';
     this.flame.tier = 2; this.flame.hp = this.flame.maxHp;
     this.time.reset('dusk', 0.45, 1);

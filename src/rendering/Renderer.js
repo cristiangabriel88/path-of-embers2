@@ -1,5 +1,5 @@
 import { CFG } from '../config.js';
-import { cv, cx, px, disc, flipX, lightSprite, buildFox, buildHumans, buildShadows, buildAnimals } from './PixelArt.js';
+import { cv, cx, px, disc, flipX, lightSprite, buildFox, buildHumans, buildShadows, buildAnimals, HUMAN, HUMAN_VARIANTS } from './PixelArt.js';
 import * as SW from './SpriteWorld.js';
 import { clamp, rgb } from '../core/util.js';
 import { LightingSystem } from '../systems/LightingSystem.js';
@@ -11,16 +11,26 @@ import { LightRays } from './forest/LightRays.js';
 import { Sky } from './forest/Sky.js';
 import { Wind, AmbientFX } from './forest/AmbientFX.js';
 import { ForestRenderer } from './forest/ForestRenderer.js';
+import { hash } from './forest/TreeArt.js';
+import { L_BACK } from './forest/Materials.js';
 
 const W = CFG.view.w, H = CFG.view.h, GY = CFG.view.groundY;
 
 /** Draws the world. Reads game state, never mutates gameplay. */
 export class Renderer {
   constructor(canvas) {
+    // Pixel art is authored at the logical resolution, but drawn onto a display canvas `scale` times larger.
+    // Each depth layer is placed with sub-pixel precision (in 1/scale steps) for its own parallax, and the
+    // gameplay plane is shifted by the camera's fractional part, so scrolling glides instead of stepping
+    // a whole chunky pixel at a time. The HUD is drawn into its own low-res buffer and scaled up.
     this.canvas = canvas;
-    canvas.width = W; canvas.height = H;
-    this.ctx = canvas.getContext('2d');
-    this.ctx.imageSmoothingEnabled = false;
+    this.dctx = canvas.getContext('2d');
+    this.ctx = this.dctx;
+    this.hud = cv(W, H); this.hctx = this.hud.getContext('2d'); this.hctx.imageSmoothingEnabled = false;
+    this.frac = 0;
+    this.sets = new Map();
+    this.resize();
+    if (typeof window !== 'undefined') window.addEventListener('resize', () => this.resize());
     this.time = 0;
     this.lighting = new LightingSystem();
     this.banner = { text: '', t: 0 };
@@ -46,9 +56,10 @@ export class Renderer {
     S.light = {
       warm: lightSprite([255, 168, 78], 128, 1.7), gold: lightSprite([255, 214, 120], 128, 1.9), cool: lightSprite([140, 180, 255], 128, 1.8),
       cyan: lightSprite([120, 240, 255], 128, 1.9), white: lightSprite([255, 255, 255], 128, 1.8), rose: lightSprite([255, 140, 120], 128, 1.6),
+      violet: lightSprite([150, 80, 230], 128, 1.5), teal: lightSprite([110, 255, 210], 128, 2.1),
     };
     // lit gameplay plane (multiplied by the light map) and its alpha mask
-    this.P = cv(W, H); this.M = cv(W, H);
+    this.P = cv(W + 2, H); this.M = cv(W + 2, H);
     this.sky = new Sky(); this.wind = new Wind(); this.amb = new AmbientFX();
         // small orb icon
     S.orb = cv(7, 7); { const g = cx(S.orb); disc(g, '#b8741a', 3, 3, 3); disc(g, '#f2b030', 3, 3, 2.3); px(g, '#fff6c8', 2, 2, 2, 2); }
@@ -56,26 +67,117 @@ export class Renderer {
   }
 
   // ------------------------------------------------------------------ forest systems (rebuilt per world)
+  /**
+   * Renderers + caches for a world, kept per seed: a world rebuilt from the same seed (title screen ->
+   * new game, or a save) reuses every sprite already built for it.
+   */
+  forestSet(world) {
+    let s = this.sets.get(world.seed);
+    if (!s) {
+      const F = world.forest;
+      s = { world, layers: new Layers(F), fog: new Fog(F), rays: new LightRays(F), forestR: new ForestRenderer(F, world.clearDefs, world) };
+      this.sets.set(world.seed, s);
+      for (const k of this.sets.keys()) if (this.sets.size > 3 && k !== world.seed && (!this.worldRef || k !== this.worldRef.seed)) this.sets.delete(k);
+    } else if (s.world !== world) {
+      const F = world.forest;
+      s.world = world; s.layers.forest = F; s.fog.forest = F; s.rays.forest = F;
+      s.forestR.forest = F; s.forestR.clearDefs = world.clearDefs; s.forestR.world = world;
+    }
+    return s;
+  }
+
   ensureForest(g) {
     if (this.worldRef === g.world) return;
     this.worldRef = g.world;
-    const F = g.world.forest;
-    this.layers = new Layers(F); this.fog = new Fog(F); this.rays = new LightRays(F);
-    this.forestR = new ForestRenderer(F, g.world.clearDefs);
+    const s = this.forestSet(g.world);
+    this.layers = s.layers; this.fog = s.fog; this.rays = s.rays; this.forestR = s.forestR;
     this.clearedN = g.world.cleared.length;
+  }
+
+  /**
+   * Loader job (a generator of small steps): builds every sprite, chunk and ground map of each world, plus
+   * the palette canvases for the views the game opens on. views: [{ world, x, kfs }].
+   */
+  *preload(views) {
+    for (const v of views) {
+      const s = this.forestSet(v.world);
+      yield* s.forestR.preloadMaterials(v.world.clearDefs);
+      yield* s.layers.preloadMaps();
+    }
+    for (const v of views) {
+      const s = this.forestSet(v.world);
+      for (const kf of v.kfs) {
+        yield* s.layers.preloadView(v.x, kf);
+        yield* s.forestR.preloadView(v.x, kf);
+        for (let i = 0; i < this.sky.clouds.length; i++) this.sky.cloud(i, kf);
+        yield;
+      }
+    }
+  }
+
+  /** How many steps preload(views) will take (for the progress bar). */
+  preloadSteps(views) {
+    let n = 0;
+    const lim = CFG.world.halfWidth - W / 2 + 20, glim = CFG.world.halfWidth + W, reach = W / 2 + 320;
+    for (const v of views) {
+      const F = v.world.forest, L = this.forestSet(v.world).layers;
+      n += F.trees.length + v.world.clearDefs.length + 2 + (Math.floor(glim / 256) - Math.floor(-glim / 256) + 1);
+      for (const name of ['mount', 'far', 'dist', 'mid', 'back']) n += L.range(name, lim)[1] - L.range(name, -lim)[0] + 1;
+    }
+    for (const v of views) {
+      const F = v.world.forest, L = this.forestSet(v.world).layers;
+      let per = 2 + Math.floor((v.x + reach) / 256) - Math.floor((v.x - reach) / 256) + 1;
+      for (const name of ['mount', 'far', 'dist', 'mid', 'back']) { const [a, b] = L.range(name, v.x); per += b - a + 3; }
+      per += F.trees.filter((t) => !t.hidden && Math.abs(t.x - v.x) < reach).length + v.world.clearDefs.filter((c) => Math.abs(c.x - v.x) < reach).length;
+      n += per * v.kfs.length;
+    }
+    return Math.max(1, n);
+  }
+
+  /** A quiet loading screen drawn straight to the display. */
+  renderLoading(progress, dt) {
+    this.time += dt;
+    const d = this.dctx, s = this.scale;
+    d.setTransform(s, 0, 0, s, 0, 0); d.globalAlpha = 1; d.globalCompositeOperation = 'source-over';
+    d.fillStyle = '#05030a'; d.fillRect(0, 0, W, H);
+    const cx = W / 2, cy = H / 2 - 8, pulse = 0.75 + 0.25 * Math.sin(this.time * 3);
+    d.globalCompositeOperation = 'lighter';
+    d.globalAlpha = 0.5 * pulse; d.drawImage(this.S.light.warm, cx - 40, cy - 40, 80, 80);
+    d.globalAlpha = 0.8; d.drawImage(this.S.light.gold, cx - 12, cy - 12, 24, 24);
+    d.globalCompositeOperation = 'source-over'; d.globalAlpha = 1;
+    const bw = 120, by = cy + 34;
+    d.fillStyle = '#1c1624'; d.fillRect(cx - bw / 2, by, bw, 3);
+    d.fillStyle = '#ffd070'; d.fillRect(cx - bw / 2, by, Math.round(bw * clamp(progress, 0, 1)), 3);
+  }
+
+  resize() {
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const ih = (typeof window !== 'undefined' && window.innerHeight) || H;
+    this.scale = Math.max(2, Math.min(8, Math.ceil(ih * dpr / H)));
+    this.canvas.width = W * this.scale; this.canvas.height = H * this.scale;
+    this.dctx.imageSmoothingEnabled = false;
   }
 
   // ------------------------------------------------------------------ main
   render(g, dt, ui) {
-    this.time += dt;
+    this.time += dt; this.dt = dt; this.frameId = (this.frameId || 0) + 1;
     this.ensureForest(g);
     if (g.world.cleared.length !== this.clearedN) { this.clearedN = g.world.cleared.length; this.forestR.invalidateGround(); }
-    const ctx = this.main = this.ctx, cam = g.camera;
+    const d = this.dctx, S = this.scale, cam = g.camera;
+    d.setTransform(S, 0, 0, S, 0, 0); d.globalAlpha = 1; d.globalCompositeOperation = 'source-over'; d.imageSmoothingEnabled = false;
+    const ctx = this.ctx = d;
     const st = g.time.state();
     const atm = this.atm = atmosphere(st);
     // game over darkens the ambience as the flame dies
     const go = g.mode === 'gameover' ? Math.min(1, g.gameOverT / 5) : 0;
-    this.camX = Math.round(cam.x); this.ox = Math.round(cam.ox || 0); this.oy = Math.round(cam.oy || 0);
+    // Render camera: within half a pixel of the real one, but while the fox runs it shares the fox's
+    // sub-pixel phase, so the fox holds perfectly still on screen while the world glides past.
+    const lock = clamp(Math.abs(g.fox.vx || 0) / 50, 0, 1);
+    const rc = cam.x + lock * ((g.fox.x - Math.round(g.fox.x - cam.x)) - cam.x);
+    this.camX = Math.floor(rc);
+    const fq = this.frac = Math.round((rc - this.camX) * S) / S;     // fraction, in display-pixel steps
+    const camF = this.camX + fq;
+    this.ox = Math.round((cam.ox || 0) * S) / S; this.oy = Math.round((cam.oy || 0) * S) / S;
     this.g = g; this.st = st;
     if (g.mode !== 'title' && this.lastPhase !== st.phase) this.phaseBanner(g, st);
     this.lastPhase = st.phase;
@@ -85,37 +187,43 @@ export class Renderer {
     this.dark = atm.dark;
     this.wind.update(dt); this.fog.update(dt, this.wind.base);
     this.amb.update(dt, this.camX, g.world.forest, this.wind, atm);
-    this.forestR.prewarm(this.camX);
+    this.prewarm(camF, atm);
     const camX = this.camX, FR = this.forestR;
 
-    // ---- pre-lit depth: sky, mountains, ever nearer woodland, each with its own palette and mist
+    // ---- pre-lit depth: sky, mountains, ever nearer woodland, each with its own palette and mist,
+    // each placed with sub-pixel precision for its own parallax
     ctx.save();
     ctx.translate(this.ox, this.oy);
-    this.sky.draw(ctx, atm, camX, this.time, this.S.light);
+    this.sky.draw(ctx, atm, camF, this.time, this.S.light);
     this.sky.drawBirds(ctx, atm, dt, this.time);
-    this.layers.draw(ctx, 'mount', camX, atm);
-    this.fog.draw(ctx, 'far', camX, atm);
-    this.layers.draw(ctx, 'far', camX, atm);
-    this.fog.draw(ctx, 'dist', camX, atm);
-    this.layers.draw(ctx, 'dist', camX, atm);
-    this.fog.draw(ctx, 'mid', camX, atm);
-    this.layers.draw(ctx, 'mid', camX, atm);
+    this.layers.draw(ctx, 'mount', camF, atm);
+    this.fog.draw(ctx, 'far', camF, atm);
+    this.layers.draw(ctx, 'far', camF, atm);
+    this.fog.draw(ctx, 'dist', camF, atm);
+    this.layers.draw(ctx, 'dist', camF, atm);
+    this.fog.draw(ctx, 'mid', camF, atm);
+    this.layers.draw(ctx, 'mid', camF, atm);
     this.canopyShade(ctx, g, 0.42, 0.5);
-    this.fog.draw(ctx, 'back', camX, atm);
-    this.layers.draw(ctx, 'back', camX, atm);
+    this.fog.draw(ctx, 'back', camF, atm);
+    this.layers.draw(ctx, 'back', camF, atm);
+    this.drawWaterfalls(ctx, g, camF, atm);
     this.canopyShade(ctx, g, 0.7, 0.4);
     const rays = this.rays.active(camX, atm, this.time);
+    ctx.translate(-fq, 0);
     this.rays.draw(ctx, rays, atm, 1);
     ctx.restore();
 
-    // ---- the lit gameplay plane
+    // ---- the lit gameplay plane (two spare columns so the sub-pixel shift never shows an edge)
     const P = this.P, pg = P.getContext('2d');
     pg.setTransform(1, 0, 0, 1, 0, 0); pg.globalAlpha = 1; pg.globalCompositeOperation = 'source-over';
-    pg.clearRect(0, 0, W, H);
-    pg.translate(this.ox, this.oy);
+    pg.clearRect(0, 0, W + 2, H);
+    pg.translate(Math.round(this.ox), Math.round(this.oy));
     this.ctx = pg;
+    FR.drawCliffs(pg, camX, atm, this.emit);
     FR.drawTrees(pg, camX, atm, this.wind, this.time);
+    FR.drawLandmarks(pg, camX, atm, this.emit);
     FR.drawGround(pg, camX, atm);
+    FR.drawStreams(pg, camX, atm, this.time);
     this.drawGround(g, atm);
     this.drawSites(g);
     FR.drawProps(pg, camX, atm, this.wind, this.time, g.fox.fainted ? null : g.fox);
@@ -124,8 +232,9 @@ export class Renderer {
     this.drawActors(g);
     this.drawTowerFronts(g);
     this.drawProjectiles(g);
+    this.drawWisps(g);
     this.drawParticles(g, false);
-    FR.drawDrapes(pg, camX, atm);
+    // (no hanging canopy drapes: leaf masses entering from the top edge read as trees cut off flat)
     pg.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx = ctx;
 
@@ -134,30 +243,99 @@ export class Renderer {
     mg.globalCompositeOperation = 'copy'; mg.drawImage(P, 0, 0); mg.globalCompositeOperation = 'source-over';
     this.lighting.apply(pg, this.lights, atm.amb, go, this.S.light, camX, (lg) => this.drawForestShade(g, lg));
     pg.globalCompositeOperation = 'destination-in'; pg.drawImage(M, 0, 0); pg.globalCompositeOperation = 'source-over';
-    ctx.drawImage(P, 0, 0);
+    ctx.drawImage(P, -fq, 0);
 
     // ---- atmosphere in front: ground mist (warmed by fire and fox at night), light, foreground
     ctx.save();
-    ctx.translate(this.ox, this.oy);
+    ctx.translate(this.ox - fq, this.oy);
     this.fog.draw(ctx, 'front', camX, atm, this.warmFogLights(g, atm, go));
     this.rays.draw(ctx, rays, atm, 0.28);
     this.rays.drawFloorAndDust(ctx, rays, atm, this.time, this.S.light.gold);
     this.amb.draw(ctx, camX, atm);
     FR.drawForeground(ctx, camX, atm, this.wind, this.time);
     ctx.restore();
+    ctx.save(); ctx.translate(-fq, 0);
     this.foxBloom(g, go);
-
-    ctx.save();
     ctx.translate(this.ox, this.oy);
     this.drawEmissive(g, st, go);
     ctx.restore();
+    ctx.save(); ctx.translate(-fq, 0);
     this.drawAtmosphereGlow(g, st, go);
-    drawHUD(ctx, g, this, ui);
+    ctx.restore();
+
+    // ---- HUD: its own low-res buffer, scaled up unshifted
+    const hc = this.ctx = this.hctx;
+    hc.setTransform(1, 0, 0, 1, 0, 0); hc.globalAlpha = 1; hc.globalCompositeOperation = 'source-over';
+    hc.clearRect(0, 0, W, H);
+    drawHUD(hc, g, this, ui);
     if (go > 0) this.drawGameOverDark(g, go);
-    if (g.fox.fainted) { ctx.fillStyle = `rgba(0,0,0,${clamp(Math.min(g.fox.faintT, CFG.fox.faintTime - g.fox.faintT) * 0.9, 0, 0.85)})`; ctx.fillRect(0, 0, W, H); }
+    if (g.fox.fainted) { hc.fillStyle = `rgba(0,0,0,${clamp(Math.min(g.fox.faintT, CFG.fox.faintTime - g.fox.faintT) * 0.9, 0, 0.85)})`; hc.fillRect(0, 0, W, H); }
+    this.ctx = ctx;
+    ctx.drawImage(this.hud, 0, 0);
+  }
+
+  /** A few milliseconds per frame of building what is about to be needed (new areas, next light). */
+  prewarm(camX, atm) {
+    const t0 = performance.now(), over = () => performance.now() - t0 > 3;
+    const kfs = [atm.kA, atm.kB];
+    if (atm.t > 0.25 || atm.kA === atm.kB) kfs.push([1, 2, 3, 4, 5, 0][atm.kB]);
+    this.layers.prewarm(camX, kfs, over);
+    if (!over()) this.forestR.prewarm(camX, atm, 3 - (performance.now() - t0));
   }
 
   sx(x, par = 1) { return Math.round((x - this.camX) * par + W / 2); }
+
+  /**
+   * Waterfalls behind the streams: a hazy cliff on the back-layer palette with an animated sheet of
+   * falling water, a churning foam pool and drifting spray, at parallax 0.8 with sub-pixel placement.
+   */
+  drawWaterfalls(ctx, g, camF, atm) {
+    const P = 0.8, FR = this.forestR, t = this.time;
+    const lum = 1 - atm.dark * 0.72;
+    for (const st of g.world.streams) {
+      if (!st.fall) continue;
+      const s = FR.fallSprite(st), sx = (st.x - camF) * P + W / 2;
+      const x = sx - s.ax, y = GY - 2 - s.h;
+      if (x > W + 2 || x + s.w < 0) continue;
+      FR.blitKf(ctx, FR.fallKey(st), s, L_BACK, atm, x, y);
+      const f = s.fall, fx0 = x + f.x0, fw = f.x1 - f.x0 + 1, fy0 = y + f.y0, fh = f.y1 - f.y0;
+      const base = atm.fogCol, sky = atm.hor;
+      const wc = (k, a) => `rgba(${((base[0] * 0.5 + sky[0] * 0.3 + 60 * k) * lum) | 0},${((base[1] * 0.5 + sky[1] * 0.3 + 70 * k) * lum) | 0},${((base[2] * 0.5 + sky[2] * 0.3 + 80 * k) * lum) | 0},${a})`;
+      ctx.fillStyle = wc(0.2, 0.85); ctx.fillRect(fx0, fy0, fw, fh);                 // the sheet of water
+      ctx.fillStyle = wc(1, 0.8);                                                     // streaks racing down
+      for (let c = 0; c < fw; c++) {
+        const sp = 70 + hash(c, 1, st.seed) * 50;
+        for (let k = 0; k < 3; k++) {
+          const len = 4 + hash(c, k + 3, st.seed) * 9, off = (t * sp + hash(c, k, st.seed) * fh) % (fh + len) - len;
+          const y0 = Math.max(0, off), hgt = Math.min(len + Math.min(0, off), fh - y0);
+          if (hgt > 0) ctx.fillRect(fx0 + c, fy0 + y0, 1, hgt);
+        }
+      }
+      ctx.fillStyle = wc(1.3, 0.9); ctx.fillRect(fx0, fy0 - 1, fw, 2);              // lip of the fall
+      const py = y + s.h - 3, pw = fw * 2.6 + 10;                                     // pool and foam
+      ctx.fillStyle = wc(0.25, 0.9); ctx.beginPath(); ctx.ellipse(fx0 + fw / 2, py, pw / 2, 3.5, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = wc(1.4, 0.85);
+      for (let i = 0; i < fw + 6; i++) { const ph = t * 5 + i * 1.7; ctx.fillRect(fx0 - 3 + i, py - 2 - Math.max(0, Math.sin(ph)) * 2.5, 1, 2); }
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';                         // rising spray
+      for (let i = 0; i < 4; i++) {
+        const ph = (t * 0.35 + i / 4) % 1, mr = 10 + fw * 0.8 + ph * 18;
+        ctx.globalAlpha = 0.16 * (1 - ph) * lum; ctx.drawImage(this.S.light.white, fx0 + fw / 2 - mr + Math.sin(i * 2 + t) * 4, py - 6 - ph * 20 - mr / 2, mr * 2, mr);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Shadows racing from the cave toward the settlement as formless wisps of darkness. */
+  drawWisps(g) {
+    const ctx = this.ctx;
+    for (const w of g.wisps || []) {
+      const x = this.sx(w.x); if (x < -40 || x > W + 40) continue;
+      const y = GY - 16 + Math.sin(this.time * 7 + w.ph) * 2, d = w.dir;
+      ctx.fillStyle = 'rgba(10,6,20,0.75)';
+      for (let i = 0; i < 5; i++) { const r = 6 - i; ctx.beginPath(); ctx.ellipse(x - d * i * 5, y + i * 0.6, r + 1.5, r * 0.75, 0, 0, 7); ctx.fill(); }
+      this.emit.push({ t: 'eyes', x: x + d * 2, y: y - 2, k: 1, a: 0.9 });
+    }
+  }
 
   phaseBanner(g, st) {
     const n = g.time.cycle;
@@ -239,10 +417,10 @@ export class Renderer {
         case 'glow': {
           const sp = spotMap.get(d.x);
           ctx.globalAlpha = sp && !sp.ready ? 0.45 : 1; ctx.drawImage(S.glow[d.v % 2], x - 8, GY - 17); ctx.globalAlpha = 1;
-          if (!sp || sp.ready) this.emit.push({ t: 'glow', x, y: GY - 14 });
+          if (!sp || sp.ready) this.emit.push({ t: 'glow', x, y: GY - 14, ph: d.x });
           break;
         }
-        case 'ruin': { const img = S.ruin[d.v % 5]; ctx.drawImage(img, x - 55, GY - img.height + 2); if (d.v % 5 === 2) this.emit.push({ t: 'rune', img: null, x, y: GY - 40 }); break; }
+        case 'ruin': { const img = S.ruin[d.v % 5]; ctx.drawImage(img, x - 55, GY - img.height + 2); if (d.v % 5 === 2) this.emit.push({ t: 'rune', img: null, x, y: GY - 40, ph: d.x }); break; }
         case 'camp': { ctx.drawImage(S.camp[d.v % 3], x - 48, GY - 38); break; }
       }
     }
@@ -257,10 +435,11 @@ export class Renderer {
   drawForestShade(g, target) {
     const ctx = target, w = g.world;
     ctx.fillStyle = 'rgb(18,30,36)';
-    for (let sx = 0; sx < W; sx += 8) {
-      const d = w.darkAt(this.camX + sx + 4 - W / 2);
-      if (d < 0.05) continue;
-      ctx.globalAlpha = Math.min(0.55, d * 0.6);
+    for (let sx = 0; sx < W + 2; sx += 8) {
+      const wx = this.camX + sx + 4 - W / 2, d = w.darkAt(wx), deep = w.forest.param('deep', wx);
+      if (d < 0.05 && deep < 0.05) continue;
+      // the deep woods stay dim even at noon; lights (fox, fungi, flame) still cut through
+      ctx.globalAlpha = Math.min(0.55 + deep * 0.3, d * 0.6 + deep * 0.3);
       ctx.fillRect(sx, 0, 8, H);
     }
     ctx.globalAlpha = 1;
@@ -423,34 +602,44 @@ export class Renderer {
     void ctx;
   }
 
+  /**
+   * Walk-cycle phase (0..1) advanced by distance travelled, so feet stay planted at any speed.
+   * `cycle` is the ground covered by one full stride (two steps) at the animation's leg swing.
+   */
+  gait(a, cycle) {
+    if (a._gf !== this.frameId) { a._gf = this.frameId; a._gait = ((a._gait || 0) + Math.abs(a.vx) * (this.dt || 0) / cycle) % 1; }
+    return a._gait;
+  }
+
   drawCitizen(c) {
-    const ctx = this.ctx, set = this.S.hum.citizen[c.variant % 4];
+    const ctx = this.ctx, set = this.S.hum.citizen[c.variant % HUMAN_VARIANTS];
     const x = this.sx(c.x); if (x < -30 || x > W + 30) return;
     let frames, i = 0;
     const sp = Math.abs(c.vx), t = c.animT;
+    const ph = this.gait(c, sp > 45 ? 29 : 18);
     switch (c.state) {
-      case 'constructing': case 'repairing': frames = set.build; i = [0, 1, 2, 2][Math.floor(t * 4.5) % 4]; break;
+      case 'constructing': case 'repairing': frames = set.build; i = [0, 1, 2, 3][Math.floor(t * 5) % 4]; break;
       case 'aiming': frames = set.aim; i = c.aimT > 0.22 ? 1 : 0; break;
       case 'shooting': frames = set.shoot; break;
       case 'injured': frames = set.hurt; break;
       case 'hollowed': frames = set.collapse; break;
       default:
-        if (sp > 1) { frames = set.run; i = Math.floor(t * (sp > 45 ? 12 : 8)) % 6; if (sp <= 45) frames = set.walk; }
-        else { frames = set.idle; i = Math.floor(t * 1.5) % 2; }
+        if (sp > 1) { frames = sp > 45 ? set.run : set.walk; i = Math.floor(ph * 8) % 8; }
+        else { frames = set.idle; i = Math.floor(t * 2.2) % 4; }
     }
     const fr = frames[(((i | 0) % frames.length) + frames.length) % frames.length];
     const img = c.facing > 0 ? fr.r : fr.l;
     const yOff = c.tower ? CFG.towers.height + 0 : 0;
-    const dy = GY - 28 - yOff + (c.tower ? 1 : 0);
+    const dy = GY - HUMAN.h - yOff + (c.tower ? 1 : 0);
     if (c.invuln > 0 && c.state !== 'hollowed' && Math.floor(this.time * 16) % 2 === 0) return;
-    ctx.drawImage(img, x - 11, dy);
+    ctx.drawImage(img, x - HUMAN.ax, dy);
     if (c.state === 'hollowed') {
       const hf = this.S.hum.hollow.idle[0], a = clamp(1 - c.hollowT / 1.3, 0, 1);
-      ctx.globalAlpha = a; ctx.drawImage(c.facing > 0 ? hf.r : hf.l, x - 11, dy); ctx.globalAlpha = 1;
+      ctx.globalAlpha = a; ctx.drawImage(c.facing > 0 ? hf.r : hf.l, x - HUMAN.ax, dy); ctx.globalAlpha = 1;
     }
     // carried light bobbing above head
-    if (c.carried > 0) for (let k = 0; k < c.carried; k++) this.emit.push({ t: 'orb', x: x + (k - (c.carried - 1) / 2) * 5, y: dy - 5 + Math.sin(this.time * 3 + k) * 1.2 });
-    if (c.restoredFlash > 0) this.emit.push({ t: 'chest', x: x + c.facing * 1, y: dy + 14, a: clamp(c.restoredFlash, 0, 1), eyes: { x: x + c.facing * 3, y: dy + 7 } });
+    if (c.carried > 0) for (let k = 0; k < c.carried; k++) this.emit.push({ t: 'orb', x: x + (k - (c.carried - 1) / 2) * 5, y: dy - 3 + Math.sin(this.time * 3 + k) * 1.2 });
+    if (c.restoredFlash > 0) this.emit.push({ t: 'chest', x: x + c.facing * 1, y: dy + HUMAN.chest, a: clamp(c.restoredFlash, 0, 1), eyes: { x: x + c.facing * 3, y: dy + HUMAN.head } });
     if (c.state === 'defending' || c.state === 'aiming') c.drawn = true;
   }
 
@@ -459,17 +648,17 @@ export class Renderer {
     const x = this.sx(h.x); if (x < -30 || x > W + 30) return;
     const moving = Math.abs(h.vx) > 1;
     const frames = moving ? set.walk : set.idle;
-    const i = moving ? Math.floor(h.animT * 5) % 6 : Math.floor(h.animT * 1.2) % 2;
-    const fr = frames[i], dy = GY - 28;
+    const i = moving ? Math.floor(this.gait(h, 12) * 8) % 8 : Math.floor(h.animT * 1.2) % 2;
+    const fr = frames[i], dy = GY - HUMAN.h, X = x - HUMAN.ax;
     const sway = Math.round(Math.sin(h.animT * 0.9) * 0.5);
     if (h.restoring) {
       const k = clamp(1 - h.restoreT / CFG.hollow.restoreTime, 0, 1);
-      ctx.drawImage(h.facing > 0 ? fr.r : fr.l, x - 11, dy);
-      const cs = this.S.hum.citizen[h.variant % 4].idle[0];
-      ctx.globalAlpha = k; ctx.drawImage(h.facing > 0 ? cs.r : cs.l, x - 11, dy); ctx.globalAlpha = 1;
-      this.emit.push({ t: 'chest', x: x + h.facing, y: dy + 14, a: clamp(Math.sin(k * Math.PI) * 1.4, 0, 1), eyes: { x: x + h.facing * 3, y: dy + 7 } });
+      ctx.drawImage(h.facing > 0 ? fr.r : fr.l, X, dy);
+      const cs = this.S.hum.citizen[h.variant % HUMAN_VARIANTS].idle[0];
+      ctx.globalAlpha = k; ctx.drawImage(h.facing > 0 ? cs.r : cs.l, X, dy); ctx.globalAlpha = 1;
+      this.emit.push({ t: 'chest', x: x + h.facing, y: dy + HUMAN.chest, a: clamp(Math.sin(k * Math.PI) * 1.4, 0, 1), eyes: { x: x + h.facing * 3, y: dy + HUMAN.head } });
     } else {
-      ctx.drawImage(h.facing > 0 ? fr.r : fr.l, x - 11 + sway, dy);
+      ctx.drawImage(h.facing > 0 ? fr.r : fr.l, X + sway, dy);
     }
   }
 
@@ -514,7 +703,7 @@ export class Renderer {
     for (const sp of g.spots) {
       if (sp.kind !== 'fragment' || !sp.ready) continue;
       const x = this.sx(sp.x); if (x < -20 || x > W + 20) continue;
-      this.emit.push({ t: 'frag', x, y: GY - 12 + Math.sin(this.time * 1.8 + sp.x) * 2 });
+      this.emit.push({ t: 'frag', x, y: GY - 12 + Math.sin(this.time * 1.8 + sp.x) * 2, ph: sp.x });
     }
     for (const o of g.orbs) {
       const x = this.sx(o.x); if (x < -20 || x > W + 20) continue;
@@ -580,6 +769,9 @@ export class Renderer {
         case 'chest': L.push({ x: e.x, y: e.y, r: 46, col: 'gold', i: 0.9 * e.a }); break;
         case 'wallrune': L.push({ x: e.x + 12, y: e.y + 22, r: 38, col: 'gold', i: 0.35 * e.a }); break;
         case 'tree': if (!e.dim) L.push({ x: e.x, y: e.y, r: 34, col: 'cyan', i: 0.45 }); break;
+        case 'fung': L.push({ x: e.x, y: e.y, r: 30, col: 'teal', i: 0.55 }); break;
+        case 'rune': if (dark > 0.25) L.push({ x: e.x, y: e.y, r: 30, col: 'cyan', i: 0.5 * dark }); break;
+        case 'cave': L.push({ x: e.x, y: e.y, r: e.w * 2.6, col: 'violet', i: 0.25 + 0.5 * clamp(dark * 1.4, 0, 1) }); break;
       }
     }
     for (const fl2 of g.fx.flies) L.push({ x: this.sx(fl2.x), y: fl2.y, r: 16, col: 'gold', i: 0.5 * fl2.a * clamp(dark * 2, 0, 1) });
@@ -655,14 +847,14 @@ export class Renderer {
       }
       case 'glow': case 'frag': {
         ctx.globalCompositeOperation = 'lighter';
-        const p = 0.6 + 0.4 * Math.sin(this.time * 2 + e.x);
+        const p = 0.6 + 0.4 * Math.sin(this.time * 2 + (e.ph ?? 0));
         ctx.globalAlpha = 0.6 * p; ctx.drawImage(S.light.cyan, e.x - 14, e.y - 14, 28, 28);
         ctx.globalAlpha = 1; ctx.fillStyle = '#d8fff8';
         if (e.t === 'frag') { ctx.fillRect(Math.round(e.x) - 1, Math.round(e.y) - 3, 3, 7); ctx.fillRect(Math.round(e.x) - 3, Math.round(e.y) - 1, 7, 3); ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(e.x), Math.round(e.y) - 1, 1, 3); }
         break;
       }
       case 'lamp': {
-        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.65 + 0.15 * Math.sin(this.time * 9 + e.x);
+        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.65 + 0.15 * Math.sin(this.time * 9 + (e.ph ?? 0));
         ctx.drawImage(S.light.warm, e.x - 9, e.y - 9, 18, 18);
         break;
       }
@@ -675,7 +867,28 @@ export class Renderer {
         ctx.drawImage(S.light.cyan, e.x - 10, e.y - 10, 20, 20);
         break;
       }
-      case 'rune': { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.35 + 0.25 * Math.sin(this.time * 1.3 + e.x * 0.01); ctx.drawImage(S.light.cyan, e.x - 12, e.y - 12, 24, 24); break; }
+      case 'fung': {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = (0.35 + 0.45 * Math.max(this.dark, 0.35)) * (0.75 + 0.25 * Math.sin(this.time * 1.6 + (e.ph ?? 0)));
+        ctx.drawImage(S.light.teal, e.x - 7, e.y - 7, 14, 14);
+        ctx.globalAlpha = 1; ctx.fillStyle = '#c8fff0'; ctx.fillRect(Math.round(e.x), Math.round(e.y), 1, 1);
+        break;
+      }
+      case 'cave': {
+        // inside the mouth: a violet murk, and pairs of eyes that open and close after dusk
+        const a = clamp((this.dark - 0.15) * 1.6, 0, 1);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.12 + 0.3 * a; ctx.drawImage(S.light.violet, e.x - e.w * 1.1, e.y - e.h * 0.55, e.w * 2.2, e.h * 1.2);
+        if (a > 0.05) for (let i = 0; i < 6; i++) {
+          const cyc = (this.time * 0.23 + i * 0.37) % 1, open = cyc > 0.15 && cyc < 0.85 && !(cyc > 0.5 && cyc < 0.53);
+          if (!open) continue;
+          const ex = e.x + (((i * 37) % 11) / 11 - 0.5) * e.w * 1.2, ey = e.y + (((i * 53) % 7) / 7 - 0.3) * e.h * 0.55;
+          ctx.globalAlpha = a * 0.9; ctx.fillStyle = '#e8d8ff'; ctx.fillRect(Math.round(ex), Math.round(ey), 2, 1); ctx.fillRect(Math.round(ex) + 4, Math.round(ey), 2, 1);
+          ctx.globalAlpha = a * 0.4; ctx.drawImage(S.light.violet, ex - 4, ey - 4, 14, 9);
+        }
+        break;
+      }
+      case 'rune': { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.35 + 0.25 * Math.sin(this.time * 1.3 + (e.ph ?? 0) * 0.01); ctx.drawImage(S.light.cyan, e.x - 12, e.y - 12, 24, 24); break; }
     }
     ctx.restore();
   }
